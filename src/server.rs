@@ -9,19 +9,18 @@ use bytes::Bytes;
 
 pub use connection::*;
 use hbb_common::config::Config2;
-use hbb_common::tcp::{self, new_listener};
+use hbb_common::tcp;
 use hbb_common::{
     allow_err,
     anyhow::Context,
     bail,
-    config::{Config, CONNECT_TIMEOUT, RELAY_PORT},
+    config::{option2bool, Config, CONNECT_TIMEOUT, RENDEZVOUS_PORT},
     log,
     protobuf::{Enum, Message as _},
     rendezvous_proto::*,
-    socket_client,
+    sleep,
     sodiumoxide::crypto::{box_, sign},
     timeout, tokio,
-    websocket::{check_ws, is_ws_endpoint},
     ResultType, Stream,
 };
 use base::message_proto::*;
@@ -141,37 +140,6 @@ pub fn new() -> ServerPtr {
     Arc::new(RwLock::new(server))
 }
 
-async fn accept_connection_(
-    server: ServerPtr,
-    socket: Stream,
-    secure: bool,
-    meta: ConnectionMeta,
-    slot: crate::rendezvous_mediator::PunchSlot,
-) -> ResultType<()> {
-    let local_addr = socket.local_addr();
-    drop(socket);
-    // even we drop socket, below still may fail if not use reuse_addr,
-    // there is TIME_WAIT before socket really released, so sometimes we
-    // see "Only one usage of each socket address is normally permitted" on windows sometimes,
-    let listener = new_listener(local_addr, true).await?;
-    log::info!("Server listening on: {}", &listener.local_addr()?);
-    if let Ok((stream, addr)) = timeout(CONNECT_TIMEOUT, listener.accept()).await? {
-        // The peer is in: the place goes back before the session runs, as every punch's does.
-        drop(slot);
-        stream.set_nodelay(true).ok();
-        let stream_addr = stream.local_addr()?;
-        create_tcp_connection(
-            server,
-            Stream::from(stream, stream_addr),
-            addr,
-            secure,
-            meta,
-        )
-        .await?;
-    }
-    Ok(())
-}
-
 pub async fn create_tcp_connection(
     server: ServerPtr,
     stream: Stream,
@@ -282,8 +250,7 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
                                 },
                             )?;
                         } else if pk.asymmetric_value.is_empty() {
-                            Config::set_key_confirmed(false);
-                            log::info!("Force to update pk");
+                            log::info!("Peer skipped the secure handshake");
                         } else {
                             bail!("Handshake failed: invalid public sign key length from peer");
                         }
@@ -300,77 +267,6 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
         }
     }
 
-    Ok(())
-}
-
-pub(crate) async fn accept_connection(
-    server: ServerPtr,
-    socket: Stream,
-    peer_addr: SocketAddr,
-    secure: bool,
-    meta: ConnectionMeta,
-    slot: crate::rendezvous_mediator::PunchSlot,
-) {
-    if let Err(err) = accept_connection_(server, socket, secure, meta, slot).await {
-        log::warn!("Failed to accept connection from {}: {}", peer_addr, err);
-    }
-}
-
-pub async fn create_relay_connection(
-    server: ServerPtr,
-    relay_server: String,
-    uuid: String,
-    peer_addr: SocketAddr,
-    secure: bool,
-    ipv4: bool,
-    meta: ConnectionMeta,
-) {
-    if let Err(err) = create_relay_connection_(
-        server,
-        relay_server,
-        uuid.clone(),
-        peer_addr,
-        secure,
-        ipv4,
-        meta,
-    )
-    .await
-    {
-        log::error!(
-            "Failed to create relay connection for {} with uuid {}: {}",
-            peer_addr,
-            uuid,
-            err
-        );
-    }
-}
-
-async fn create_relay_connection_(
-    server: ServerPtr,
-    relay_server: String,
-    uuid: String,
-    peer_addr: SocketAddr,
-    secure: bool,
-    ipv4: bool,
-    meta: ConnectionMeta,
-) -> ResultType<()> {
-    // The proxy's address family does not constrain the relay target.
-    let relay_server = crate::check_port(relay_server, RELAY_PORT);
-    let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
-    let mut stream = socket_client::connect_tcp(
-        socket_client::ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),
-        CONNECT_TIMEOUT,
-    )
-    .await?;
-    let mut msg_out = RendezvousMessage::new();
-    let licence_key = crate::get_key(true).await;
-    msg_out.set_request_relay(RequestRelay {
-        licence_key,
-        uuid,
-        ..Default::default()
-    });
-    stream.send(&msg_out).await?;
-    create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
     Ok(())
 }
 
@@ -441,17 +337,6 @@ impl Server {
             s.on_unsubscribe(conn.id());
         }
         self.connections.remove(&conn.id());
-    }
-
-    pub fn close_connections(&mut self) {
-        let conn_inners: Vec<_> = self.connections.values_mut().collect();
-        for c in conn_inners {
-            let mut misc = Misc::new();
-            misc.set_stop_service(true);
-            let mut msg = Message::new();
-            msg.set_misc(misc);
-            c.send(Arc::new(msg));
-        }
     }
 
     fn add_service(&mut self, service: Box<dyn Service>) {
@@ -572,6 +457,122 @@ pub fn check_zombie() {
     });
 }
 
+fn get_direct_port() -> i32 {
+    let mut port = Config::get_option("direct-access-port")
+        .parse::<i32>()
+        .unwrap_or(0);
+    if port <= 0 {
+        port = RENDEZVOUS_PORT + 2;
+    }
+    port
+}
+
+/// Whether the direct TCP listener is meant to be up. One predicate for the listener loop and
+/// for the "online" the tray and id panel report, so the two cannot drift apart.
+pub fn direct_server_enabled() -> bool {
+    option2bool(
+        base::config::keys::OPTION_DIRECT_SERVER,
+        &Config::get_option(base::config::keys::OPTION_DIRECT_SERVER),
+    ) && !option2bool("stop-service", &Config::get_option("stop-service"))
+}
+
+async fn direct_server(server: ServerPtr) {
+    let mut listener = None;
+    let mut port = 0;
+    loop {
+        let disabled = !direct_server_enabled();
+        if !disabled && listener.is_none() {
+            port = get_direct_port();
+            match tcp::listen_any(port as _).await {
+                Ok(l) => {
+                    listener = Some(l);
+                    log::info!(
+                        "Direct server listening on: {:?}",
+                        listener.as_ref().map(|l| l.local_addr())
+                    );
+                }
+                Err(err) => {
+                    // to-do: pass to ui
+                    log::error!(
+                        "Failed to start direct server on port: {}, error: {}",
+                        port,
+                        err
+                    );
+                    loop {
+                        if port != get_direct_port() {
+                            break;
+                        }
+                        sleep(1.).await;
+                    }
+                }
+            }
+        }
+        if let Some(l) = listener.as_mut() {
+            if disabled || port != get_direct_port() {
+                log::info!("Exit direct access listen");
+                listener = None;
+                continue;
+            }
+            if let Ok(Ok((stream, addr))) = timeout(1000, l.accept()).await {
+                stream.set_nodelay(true).ok();
+                log::info!("direct access from {}", addr);
+                let local_addr = stream
+                    .local_addr()
+                    .unwrap_or(Config::get_any_listen_addr(true));
+                let server = server.clone();
+                tokio::spawn(async move {
+                    allow_err!(
+                        create_tcp_connection(
+                            server,
+                            Stream::from(stream, local_addr),
+                            addr,
+                            false,
+                            ConnectionMeta::default(), // Direct connections don't have server-side user context.
+                        )
+                        .await
+                    );
+                });
+            } else {
+                sleep(0.1).await;
+            }
+        } else {
+            sleep(1.).await;
+        }
+    }
+}
+
+/// Host-side peer-to-peer entry points: the direct TCP listener and LAN discovery, plus the
+/// background jobs that used to be kicked off by the rendezvous mediator.
+async fn start_p2p_services() {
+    // No server verifies our signed identity any more, so it is self-asserted: without this the
+    // id panel would sit on "Generating ..." and never show the fingerprint.
+    Config::set_key_confirmed(true);
+    if hbb_common::config::is_outgoing_only() {
+        loop {
+            sleep(1.).await;
+        }
+    }
+    crate::hbbs_http::sync::start();
+    #[cfg(target_os = "windows")]
+    if crate::platform::is_installed() && crate::is_server() {
+        crate::updater::start_auto_update();
+    }
+    check_zombie();
+    let server = new();
+    tokio::spawn(async move {
+        direct_server(server).await;
+    });
+    if crate::platform::is_installed() {
+        std::thread::spawn(move || {
+            allow_err!(crate::lan::start_listening());
+        });
+    }
+    scrap::codec::test_av1();
+    loop {
+        sleep(1.).await;
+    }
+}
+
 /// Start the host server that allows the remote peer to control the current machine.
 ///
 /// # Arguments
@@ -664,7 +665,7 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         crate::platform::try_kill_broker();
         #[cfg(feature = "hwcodec")]
         scrap::hwcodec::start_check_process();
-        crate::RendezvousMediator::start_all().await;
+        start_p2p_services().await;
     } else {
         match crate::ipc::connect(1000, "").await {
             Ok(mut conn) => {

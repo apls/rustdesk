@@ -32,8 +32,6 @@ use std::{
         Arc, Mutex, RwLock,
     },
 };
-use uuid::Uuid;
-
 use crate::client::io_loop::Remote;
 use crate::client::{
     check_if_retry, handle_hash, handle_login_error, handle_login_from_ui, handle_test_delay,
@@ -1026,7 +1024,7 @@ impl<T: InvokeUiSession> Session<T> {
         send_mouse(mask, x, y, alt, ctrl, shift, command, self);
     }
 
-    pub fn reconnect(&self, force_relay: bool) {
+    pub fn reconnect(&self) {
         // 1. If current session is connecting, do not reconnect.
         // 2. If the connection is established, send `Data::Close`.
         // 3. If the connection is disconnected, do nothing.
@@ -1043,16 +1041,6 @@ impl<T: InvokeUiSession> Session<T> {
 
         let cloned = self.clone();
 
-        // override only if true
-        if true == force_relay {
-            let mut lc = self.lc.write().unwrap();
-            lc.force_relay = true;
-            // An explicit retry-via-relay is a decision about this peer, not transport
-            // necessity: Relay-only ICE for this round like any force-always-relay session,
-            // and it is the one kind of relay that belongs in the peer's saved config.
-            lc.policy_relay = true;
-            lc.peer_relay = true;
-        }
         self.lc.write().unwrap().peer_info = None;
         self.reconnect_count.fetch_add(1, Ordering::SeqCst);
         let mut lock = self.thread.lock().unwrap();
@@ -1464,8 +1452,8 @@ impl<T: InvokeUiSession> Interface for Session<T> {
     fn msgbox(&self, msgtype: &str, title: &str, text: &str, link: &str) {
         let direct = self.lc.read().unwrap().direct;
         let received = self.lc.read().unwrap().received;
-        let retry_for_relay = direct == Some(true) && !received;
-        let retry = check_if_retry(msgtype, title, text, retry_for_relay);
+        let retry_for_direct = direct == Some(true) && !received;
+        let retry = check_if_retry(msgtype, title, text, retry_for_direct);
         self.ui_handler.msgbox(msgtype, title, text, link, retry);
     }
 

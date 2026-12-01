@@ -277,10 +277,6 @@ impl UI {
         set_peer_option(id, name, value)
     }
 
-    fn using_public_server(&self) -> bool {
-        crate::using_public_server()
-    }
-
     fn is_incoming_only(&self) -> bool {
         hbb_common::config::is_incoming_only()
     }
@@ -483,8 +479,8 @@ impl UI {
         crate::lan::send_wol(id)
     }
 
-    fn new_remote(&mut self, id: String, remote_type: String, force_relay: bool) {
-        new_remote(id, remote_type, force_relay)
+    fn new_remote(&mut self, id: String, remote_type: String) {
+        new_remote(id, remote_type)
     }
 
     fn is_process_trusted(&mut self, _prompt: bool) -> bool {
@@ -648,10 +644,6 @@ impl UI {
         video_save_directory(root)
     }
 
-    fn handle_relay_id(&self, id: String) -> String {
-        handle_relay_id(&id).to_owned()
-    }
-
     fn get_login_device_info(&self) -> String {
         get_login_device_info_json()
     }
@@ -713,7 +705,6 @@ impl sciter::EventHandler for UI {
         fn t(String);
         fn get_api_server();
         fn is_xfce();
-        fn using_public_server();
         fn is_custom_client();
         fn is_outgoing_only();
         fn is_incoming_only();
@@ -731,7 +722,7 @@ impl sciter::EventHandler for UI {
         fn set_remote_id(String);
         fn closing(i32, i32, i32, i32);
         fn get_size();
-        fn new_remote(String, String, bool);
+        fn new_remote(String, String);
         fn send_wol(String);
         fn remove_peer(String);
         fn remove_discovered(String);
@@ -799,7 +790,6 @@ impl sciter::EventHandler for UI {
         fn has_vram();
         fn get_langs();
         fn video_save_directory(bool);
-        fn handle_relay_id(String);
         fn get_login_device_info();
         fn support_remove_wallpaper();
         fn has_valid_2fa();
