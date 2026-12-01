@@ -238,7 +238,7 @@ def get_features(args):
 
 
 def generate_control_file(version):
-    control_file_path = "../res/DEBIAN/control"
+    control_file_path = "res/DEBIAN/control"
     system2('/bin/rm -rf %s' % control_file_path)
 
     content = """Package: rustdesk
