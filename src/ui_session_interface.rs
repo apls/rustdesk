@@ -44,10 +44,6 @@ use crate::common::GrabState;
 use crate::keyboard;
 use crate::{client::Data, client::Interface};
 
-#[cfg(test)]
-#[path = "platform/mobile_wheel.rs"]
-mod mobile_wheel;
-
 const CHANGE_RESOLUTION_VALID_TIMEOUT_SECS: u64 = 15;
 
 #[derive(Clone, Default)]
