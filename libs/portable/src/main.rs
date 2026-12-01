@@ -11,9 +11,11 @@ pub mod bin_reader;
 #[cfg(windows)]
 mod ui;
 
-#[cfg(windows)]
+// `app_metadata.toml` is produced by generate.py during packaging, so unit
+// tests use an empty placeholder instead of requiring a generated file.
+#[cfg(all(windows, not(test)))]
 const APP_METADATA: &[u8] = include_bytes!("../app_metadata.toml");
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 const APP_METADATA: &[u8] = &[];
 const APP_METADATA_CONFIG: &str = "meta.toml";
 const META_LINE_PREFIX_TIMESTAMP: &str = "timestamp = ";

@@ -6,8 +6,12 @@ use std::{
 };
 
 // The generic payload, shared by every customer and compiled in once per release.
-#[cfg(windows)]
+// `data.bin` is produced by generate.py during packaging, so unit tests use an
+// empty placeholder instead of requiring a generated file in a clean checkout.
+#[cfg(all(windows, not(test)))]
 const BIN_DATA: &[u8] = include_bytes!("../data.bin");
+#[cfg(any(not(windows), test))]
+const BIN_DATA: &[u8] = &[];
 
 // The per-customer payload, injected into the RCDATA resource after the template
 // has been built, so that customizing a client needs no recompilation.
