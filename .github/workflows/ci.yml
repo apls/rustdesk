@@ -68,6 +68,10 @@ jobs:
   build:
     name: ${{ matrix.job.target }} (${{ matrix.job.os }})
     runs-on: ${{ matrix.job.os }}
+    env:
+      VCPKG_INSTALL_DIR: ${{ runner.os == 'Windows' && 'D:\opt\artifacts\vcpkg' || '/opt/artifacts/vcpkg' }}
+      # vcpkg-tool release used by VCPKG_COMMIT_ID; keep in sync when bumping it.
+      VCPKG_TOOL_VERSION: "2026-07-27"
     strategy:
       fail-fast: false
       matrix:
@@ -134,17 +138,33 @@ jobs:
           # aarch64-unknown-linux-gnu) sudo apt-get -y update ; sudo apt-get -y install gcc-aarch64-linux-gnu ;;
         esac
 
+    - name: Prepare vcpkg tool executable (Windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        vcpkg_dir=$(cygpath -u "$VCPKG_INSTALL_DIR")
+        if [ ! -f "$vcpkg_dir/vcpkg.exe" ]; then
+          mkdir -p "$vcpkg_dir"
+          curl -fL --retry 5 --retry-all-errors --retry-delay 5 \
+            -o "$vcpkg_dir/vcpkg.exe" \
+            "https://github.com/microsoft/vcpkg-tool/releases/download/${VCPKG_TOOL_VERSION}/vcpkg.exe"
+        fi
+        "$vcpkg_dir/vcpkg.exe" version --disable-metrics
+
     - name: Setup vcpkg with Github Actions binary cache
       uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
       with:
-        vcpkgDirectory: /opt/artifacts/vcpkg
+        vcpkgDirectory: ${{ env.VCPKG_INSTALL_DIR }}
         vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
 
     - name: Install vcpkg dependencies
       env:
         VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.job.vcpkg-triplet }}
       run: |
-        $VCPKG_ROOT/vcpkg install --triplet ${{ matrix.job.vcpkg-triplet }} --x-install-root="$VCPKG_ROOT/installed"
+        vcpkg_root=$(cygpath -u "$VCPKG_ROOT" 2>/dev/null || echo "$VCPKG_ROOT")
+        vcpkg_bin="$vcpkg_root/vcpkg"
+        if [ "$RUNNER_OS" = "Windows" ]; then vcpkg_bin="$vcpkg_root/vcpkg.exe"; fi
+        "$vcpkg_bin" install --triplet ${{ matrix.job.vcpkg-triplet }} --x-install-root="$vcpkg_root/installed"
       shell: bash
 
     - name: Install Rust toolchain (Sciter requires nightly on Windows)

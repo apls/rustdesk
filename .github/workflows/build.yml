@@ -139,6 +139,10 @@ jobs:
     name: ${{ matrix.job.target }} (${{ matrix.job.os }})
     needs: [validate-update-metadata-keys]
     runs-on: ${{ matrix.job.os }}
+    env:
+      VCPKG_INSTALL_DIR: C:\vcpkg
+      # vcpkg-tool release used by VCPKG_COMMIT_ID; keep in sync when bumping it.
+      VCPKG_TOOL_VERSION: "2026-07-27"
     # Temporarily disable this action due to additional test is needed.
     # if: false
     strategy:
@@ -189,10 +193,22 @@ jobs:
             --profile minimal --no-self-update --force-non-host
           rustup default nightly-2023-10-13-${{ matrix.job.target }} --force-non-host
 
+      - name: Prepare vcpkg tool executable
+        shell: bash
+        run: |
+          vcpkg_dir=$(cygpath -u "$VCPKG_INSTALL_DIR")
+          if [ ! -f "$vcpkg_dir/vcpkg.exe" ]; then
+            mkdir -p "$vcpkg_dir"
+            curl -fL --retry 5 --retry-all-errors --retry-delay 5 \
+              -o "$vcpkg_dir/vcpkg.exe" \
+              "https://github.com/microsoft/vcpkg-tool/releases/download/${VCPKG_TOOL_VERSION}/vcpkg.exe"
+          fi
+          "$vcpkg_dir/vcpkg.exe" version --disable-metrics
+
       - name: Setup vcpkg with Github Actions binary cache
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
-          vcpkgDirectory: C:\vcpkg
+          vcpkgDirectory: ${{ env.VCPKG_INSTALL_DIR }}
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
           doNotCache: ${{ inputs.upload-artifact }}
 
@@ -208,11 +224,12 @@ jobs:
           VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
           VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.job.vcpkg-triplet }}
         run: |
-          if ! $VCPKG_ROOT/vcpkg \
+          vcpkg_root=$(cygpath -u "$VCPKG_ROOT")
+          if ! "$vcpkg_root/vcpkg.exe" \
             install \
             --triplet ${{ matrix.job.vcpkg-triplet }} \
-            --x-install-root="$VCPKG_ROOT/installed"; then
-            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+            --x-install-root="$vcpkg_root/installed"; then
+            find "$vcpkg_root/" -name "*.log" | while read -r _1; do
               echo "$_1:"
               echo "======"
               cat "$_1"
@@ -221,7 +238,7 @@ jobs:
             done
             exit 1
           fi
-          head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
+          head -n 100 "$vcpkg_root/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
         shell: bash
 
       - name: Save vcpkg binary cache
