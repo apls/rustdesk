@@ -323,17 +323,3 @@ fn update_new_version(update_msi: bool, version: &str, file_path: &PathBuf, expe
         );
     }
 }
-
-/// Queries all active connections (remote, file-transfer, port-forward, camera, terminal)
-/// from every logged-in user's --server process via IPC.
-/// The root service cannot read connection state directly since connections
-/// live in user --server processes. Handles fast user switching by querying
-/// all GUI users, including the login-window server at UID 0. Falls back to
-/// false (assumes sessions active) on any IPC error to avoid updating during
-/// an unknown session state.
-
-
-
-/// Starts the background silent auto-update scheduler for macOS.
-/// Called from `start_os_service()` which runs as root via LaunchDaemon.
-

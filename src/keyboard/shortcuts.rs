@@ -423,12 +423,11 @@ mod tests {
         event
     }
 
-    /// Cross-language parity for default bindings. The fixture file is the
-    /// shared source of truth.
+    /// Default bindings are checked against a fixture.
     #[test]
     fn default_bindings_match_fixture_json() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../flutter/test/fixtures/default_keyboard_shortcuts.json"
+            "fixtures/default_keyboard_shortcuts.json"
         ))
         .expect("fixture is valid JSON");
         let actual: serde_json::Value =
@@ -436,8 +435,8 @@ mod tests {
         assert_eq!(
             fixture, actual,
             "default_bindings() drifted from \
-             flutter/test/fixtures/default_keyboard_shortcuts.json — update \
-             shortcuts.rs, the fixture, and Dart kDefaultShortcutBindings together"
+             src/keyboard/fixtures/default_keyboard_shortcuts.json — update \
+             shortcuts.rs and the fixture together"
         );
     }
 
@@ -551,15 +550,12 @@ mod tests {
         );
     }
 
-    /// The native Flutter path turns a key into a name through its USB HID
-    /// usage (`rdev::usb_hid_key_from_code` -> `event_to_key_name`); the Dart
-    /// recorder does the same through `physicalKeyName`. Both are checked
-    /// against the same fixture, so a binding recorded on any keyboard layout
-    /// matches the key that was pressed.
+    /// USB HID usage-to-name mapping is checked against a fixture so a key
+    /// recorded on any keyboard layout matches the key that was pressed.
     #[test]
     fn usb_hid_keys_match_fixture() {
         let pairs: Vec<(String, u32)> = serde_json::from_str(include_str!(
-            "../../flutter/test/fixtures/shortcut_key_usb_hid.json"
+            "fixtures/shortcut_key_usb_hid.json"
         ))
         .expect("parse fixture");
         for (name, usage) in pairs {
@@ -640,39 +636,13 @@ mod tests {
         assert_eq!(serde_json::from_str::<Bindings>(&raw).unwrap(), saved);
     }
 
-
-    /// Holding the chord modifiers and pressing two bound keys must fire both
-    /// actions once each: releasing the modifiers on the remote must not clear
-    /// them locally, and overlapping fired keys each own their repeats and
-    /// release.
-
-    /// A fired key stays owned until its release even after the modifiers go.
-
-    /// Close tab is itself a shortcut: the session that fired the key is gone
-    /// before the key is released, and the session that receives the rest of
-    /// the key's events still owns them.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    /// The Dart matcher keeps the same list (`kShortcutActionsRunOnKeyUp`);
-    /// the fixture is the shared source of truth.
+    /// The key-up action list is checked against a fixture.
     #[test]
     fn key_up_actions_match_fixture() {
         use std::collections::BTreeSet;
 
         let fixture: Vec<String> = serde_json::from_str(include_str!(
-            "../../flutter/test/fixtures/key_up_shortcut_actions.json"
+            "fixtures/key_up_shortcut_actions.json"
         ))
         .expect("parse fixture");
         let expected: BTreeSet<&str> = fixture.iter().map(String::as_str).collect();
@@ -680,21 +650,11 @@ mod tests {
         assert_eq!(
             actual, expected,
             "runs_on_release drifted from key_up_shortcut_actions.json — update \
-             shortcuts.rs, the fixture, and Dart kShortcutActionsRunOnKeyUp together"
+             shortcuts.rs and the fixture together"
         );
         for id in &fixture {
             assert!(runs_on_release(id));
         }
         assert!(!runs_on_release(action_id::SCREENSHOT));
     }
-
-    /// Close tab and tab switching move focus away before the key is
-    /// released; they run on the release so the same matcher sees the whole
-    /// press.
-
-
-
-
-
-
 }
