@@ -87,8 +87,6 @@ pub const OPTION_PRESET_DEVICE_USERNAME: &str = "preset-device-username";
 pub const OPTION_PRESET_DEVICE_NAME: &str = "preset-device-name";
 pub const OPTION_PRESET_NOTE: &str = "preset-note";
 pub const OPTION_ENABLE_DIRECTX_CAPTURE: &str = "enable-directx-capture";
-pub const OPTION_ENABLE_ANDROID_SOFTWARE_ENCODING_HALF_SCALE: &str =
-    "enable-android-software-encoding-half-scale";
 pub const OPTION_ENABLE_TRUSTED_DEVICES: &str = "enable-trusted-devices";
 pub const OPTION_TRUSTED_DEVICE_EXPIRATION: &str = "trusted-device-expiration-days";
 pub const OPTION_ALLOW_DRM_CAPTURE: &str = "allow-drm-capture";
@@ -327,7 +325,6 @@ pub const KEYS_SETTINGS: &[&str] = &[
     OPTION_PRESET_DEVICE_NAME,
     OPTION_PRESET_NOTE,
     OPTION_ENABLE_DIRECTX_CAPTURE,
-    OPTION_ENABLE_ANDROID_SOFTWARE_ENCODING_HALF_SCALE,
     OPTION_ENABLE_TRUSTED_DEVICES,
     OPTION_TRUSTED_DEVICE_EXPIRATION,
     OPTION_RELAY_SERVER,

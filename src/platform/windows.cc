@@ -17,7 +17,7 @@
 
 #ifdef RUSTDESK_SCITER
 // Share the runner's service operations without loading either UI framework.
-#include "service_control.h"
+#include "windows/service_control.h"
 
 extern "C" DWORD run_service_control()
 {
