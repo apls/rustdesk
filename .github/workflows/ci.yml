@@ -69,7 +69,8 @@ jobs:
     name: ${{ matrix.job.target }} (${{ matrix.job.os }})
     runs-on: ${{ matrix.job.os }}
     env:
-      VCPKG_INSTALL_DIR: ${{ runner.os == 'Windows' && 'D:\opt\artifacts\vcpkg' || '/opt/artifacts/vcpkg' }}
+      # `runner` is not available in job-level env; use the matrix instead.
+      VCPKG_INSTALL_DIR: ${{ startsWith(matrix.job.os, 'windows') && 'D:/opt/artifacts/vcpkg' || '/opt/artifacts/vcpkg' }}
       # vcpkg-tool release used by VCPKG_COMMIT_ID; keep in sync when bumping it.
       VCPKG_TOOL_VERSION: "2026-07-27"
     strategy:

@@ -319,7 +319,7 @@ mod tests {
         // x64: the customized executable and icons ship in the package instead.
         let embedded = parse(blob(
             &[
-                ("./data/flutter_assets/assets/icon.ico", b"stock-icon"),
+                ("./data/assets/icon.ico", b"stock-icon"),
                 ("./librustdesk.dll", b"core"),
             ],
             "./rustdesk.exe",
@@ -328,7 +328,7 @@ mod tests {
         let package = parse(blob(
             &[
                 ("./acme.exe", b"branded"),
-                ("./data/flutter_assets/assets/icon.ico", b"acme-icon"),
+                ("./data/assets/icon.ico", b"acme-icon"),
             ],
             "./acme.exe",
         ))
@@ -338,7 +338,7 @@ mod tests {
 
         assert_eq!(exe, "./acme.exe");
         assert_eq!(
-            entry(&files, "./data/flutter_assets/assets/icon.ico")
+            entry(&files, "./data/assets/icon.ico")
                 .unwrap()
                 .raw,
             b"acme-icon"
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(
             files
                 .iter()
-                .filter(|f| normalize_path(&f.path) == "data/flutter_assets/assets/icon.ico")
+                .filter(|f| normalize_path(&f.path) == "data/assets/icon.ico")
                 .count(),
             1
         );

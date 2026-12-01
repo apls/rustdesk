@@ -71,11 +71,6 @@ pub mod input {
     pub const MOUSE_TYPE_TRACKPAD: i32 = 4;
     /// Relative mouse movement type for gaming/3D applications.
     /// This type sends delta (dx, dy) values instead of absolute coordinates.
-    /// NOTE: This is only supported by the Flutter client. The Sciter client (deprecated)
-    /// does not support relative mouse mode due to:
-    /// 1. Fixed send_mouse() function signature that doesn't allow type differentiation
-    /// 2. Lack of pointer lock API in Sciter/TIS
-    /// 3. No OS cursor control (hide/show/clip) FFI bindings in Sciter UI
     pub const MOUSE_TYPE_MOVE_RELATIVE: i32 = 5;
 
     /// Mask to extract the mouse event type from the mask field.
@@ -216,7 +211,6 @@ pub fn is_support_file_transfer_resume_num(ver: i64) -> bool {
 }
 
 /// Minimum server version required for relative mouse mode support.
-/// This constant must mirror Flutter's `kMinVersionForRelativeMouseMode` in `consts.dart`.
 const MIN_VERSION_RELATIVE_MOUSE_MODE: &str = "1.4.5";
 
 #[inline]
@@ -2013,7 +2007,7 @@ pub fn make_empty_dirs_response_to_json(res: &ReadEmptyDirsResponse) -> String {
 /// 2. If failed to send the url scheme, we open a new main window to handle this url scheme.
 pub fn handle_url_scheme(url: String) {
     if let Err(err) = crate::ipc::send_url_scheme(url.clone()) {
-        log::debug!("Send the url to the existing flutter process failed, {}. Let's open a new program to handle this.", err);
+        log::debug!("Send the url to the existing process failed, {}. Let's open a new program to handle this.", err);
         let _ = crate::run_me(vec![url]);
     }
 }

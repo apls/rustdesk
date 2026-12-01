@@ -2,7 +2,6 @@
 ///
 /// Note:
 /// On linux, we use dbus to communicate between multiple rustdesk processes.
-/// [Flutter]: handle uni links for linux
 use dbus::blocking::Connection;
 use dbus_crossroads::{Crossroads, IfaceBuilder};
 use hbb_common::log;

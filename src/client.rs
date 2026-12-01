@@ -1861,7 +1861,7 @@ impl Client {
 
 
     fn try_stop_clipboard() {
-        // Disconnected Flutter sessions may keep UI handlers alive, so only connected sessions
+        // Disconnected sessions may keep UI handlers alive, so only connected sessions
         // should block clipboard cleanup.
         clipboard_listener::unsubscribe(Self::CLIENT_CLIPBOARD_NAME);
         CLIPBOARD_STATE.lock().unwrap().running = false;
@@ -3023,40 +3023,10 @@ impl LoginConfigHandler {
         self.save_config(config);
     }
 
-    /// Set a UI config for the handler's [`PeerConfig`].
-    ///
-    /// # Arguments
-    ///
-    /// * `k` - key of option
-    /// * `v` - value of option
-    pub fn save_ui_flutter(&mut self, k: String, v: String) {
-        let mut config = self.load_config();
-        if v.is_empty() {
-            config.ui_flutter.remove(&k);
-        } else {
-            config.ui_flutter.insert(k, v);
-        }
-        self.save_config(config);
-    }
-
     pub fn set_direct_failure(&mut self, value: i32) {
         let mut config = self.load_config();
         config.direct_failures = value;
         self.save_config(config);
-    }
-
-    /// Get a UI config for the handler's [`PeerConfig`].
-    /// Return String if the option is found, otherwise return "".
-    ///
-    /// # Arguments
-    ///
-    /// * `k` - key of option
-    pub fn get_ui_flutter(&self, k: &str) -> String {
-        if let Some(v) = self.config.ui_flutter.get(k) {
-            v.clone()
-        } else {
-            "".to_owned()
-        }
     }
 
     /// Toggle an option in the handler.
@@ -4698,8 +4668,7 @@ pub trait Interface: Send + Clone + 'static + Sized {
         };
         if is_restarting {
             log::info!("Restart remote device, suppress connection error: {err}");
-            // Flutter treats this as a reconnect control event. The text is kept
-            // for legacy UI and existing translation reuse.
+            // Kept as a legacy UI message for translation reuse.
             self.msgbox("restarting", "Restarting remote device", "Connection in progress. Please wait.", "");
             return;
         }

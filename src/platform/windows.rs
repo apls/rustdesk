@@ -122,7 +122,6 @@ pub use verified_update::{
     update_to_verified, VerifiedUpdateFile,
 };
 
-pub const FLUTTER_RUNNER_WIN32_WINDOW_CLASS: &'static str = "FLUTTER_RUNNER_WIN32_WINDOW"; // main window, install window
 pub const EXPLORER_EXE: &'static str = "explorer.exe";
 pub const SET_FOREGROUND_WINDOW: &'static str = "SET_FOREGROUND_WINDOW";
 
@@ -1706,15 +1705,11 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
             .to_str()
             .ok_or_else(|| anyhow!("Configuration path is not valid Unicode"))?,
     )?;
-    let shortcut_icon_location = get_custom_icon(&path, &cur_exe);
-    if let Some(icon) = shortcut_icon_location.as_deref() {
-        validate_install_value(icon)?;
-    }
     // The elevated runner expands this to `%~f0.dir`, beside its protected copy.
     // Do not stage privileged shortcut artifacts in the user-writable `%TEMP%`.
     let tmp_path = "%RUSTDESK_OUTPUT_DIR%".to_owned();
     let (mk_shortcut_commands, mk_shortcut_file) = staged_shortcut_commands(
-        shortcut_bytes(&exe, None, shortcut_icon_location.as_deref())?,
+        shortcut_bytes(&exe, None, None)?,
         &format!("{app_name}.lnk"),
     )?;
     let (uninstall_shortcut_commands, uninstall_shortcut_file) = staged_shortcut_commands(
@@ -1722,7 +1717,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
         &format!("Uninstall {app_name}.lnk"),
     )?;
     let (tray_shortcut_commands, tray_shortcut_file) =
-        staged_tray_shortcut_commands(&app_name, &exe, shortcut_icon_location.as_deref())?;
+        staged_tray_shortcut_commands(&app_name, &exe, None)?;
     let mut reg_value_desktop_shortcuts = "0".to_owned();
     let mut reg_value_start_menu_shortcuts = "0".to_owned();
     let mut reg_value_printer = "0".to_owned();
@@ -1840,7 +1835,7 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
 {after_install}
 {sleep}
     ",
-        display_icon = shortcut_icon_location.as_deref().unwrap_or(exe.as_str()),
+        display_icon = exe.as_str(),
         nested_exe = escape_nested_cmd_ampersands(&exe),
         version = crate::VERSION.replace("-", "."),
         build_date = crate::BUILD_DATE,
@@ -2319,49 +2314,6 @@ unsafe fn set_default_dll_directories() -> bool {
     true
 }
 
-fn get_custom_icon(install_dir: &str, exe: &str) -> Option<String> {
-    const RELATIVE_ICON_PATH: &str = "data\\flutter_assets\\assets\\icon.ico";
-    if crate::is_custom_client() {
-        if let Some(p) = PathBuf::from(exe).parent() {
-            let alter_icon_path = p.join(RELATIVE_ICON_PATH);
-            if alter_icon_path.exists() {
-                // During installation, files under `install_dir` may not exist yet.
-                // So we validate the icon from the current executable directory first.
-                // But for shortcut/registry icon location, we should point to the final
-                // installed path so the icon works across different Windows users.
-                if let Ok(metadata) = std::fs::symlink_metadata(&alter_icon_path) {
-                    if metadata.is_symlink() {
-                        log::warn!(
-                            "Custom icon at {:?} is a symlink, refusing to use it.",
-                            alter_icon_path
-                        );
-                        return None;
-                    }
-                    if metadata.is_file() {
-                        return if install_dir.is_empty() {
-                            Some(alter_icon_path.to_string_lossy().to_string())
-                        } else {
-                            Some(format!("{}\\{}", install_dir, RELATIVE_ICON_PATH))
-                        };
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-#[inline]
-fn get_shortcut_icon_location(install_dir: &str, exe: &str) -> String {
-    if exe.is_empty() {
-        return "".to_owned();
-    }
-
-    get_custom_icon(install_dir, exe)
-        .map(|p| format!("oLink.IconLocation = \"{}\"", p))
-        .unwrap_or_default()
-}
-
 pub fn create_shortcut(id: &str) -> ResultType<()> {
     if !crate::common::is_valid_untrusted_peer_id(id) {
         bail!("Invalid peer id for shortcut");
@@ -2372,7 +2324,6 @@ pub fn create_shortcut(id: &str) -> ResultType<()> {
     // Replace ':' with '_' for filename since ':' is not allowed in Windows filenames
     // https://github.com/rustdesk/hbb_common/blob/8b0e25867375ba9e6bff548acf44fe6d6ffa7c0e/src/config.rs#L1384
     let filename = id.replace(':', "_");
-    let shortcut_icon_location = get_shortcut_icon_location("", &exe);
     let shortcut = write_vbs(
         format!(
             "
@@ -2383,7 +2334,6 @@ sLinkFile = objFSO.BuildPath(strDesktop, \"{filename}.lnk\")
 Set oLink = oWS.CreateShortcut(sLinkFile)
     oLink.TargetPath = \"{exe}\"
     oLink.Arguments = \"--connect {id}\"
-    {shortcut_icon_location}
 oLink.Save
         "
         ),
@@ -3452,12 +3402,8 @@ fn get_install_service_commands(path: &str, exe: &str) -> ResultType<InstallComm
             .to_str()
             .ok_or_else(|| anyhow!("Configuration path is not valid Unicode"))?,
     )?;
-    let shortcut_icon_location = get_custom_icon(path, exe);
-    if let Some(icon) = shortcut_icon_location.as_deref() {
-        validate_install_value(icon)?;
-    }
     let (tray_shortcut_commands, tray_shortcut_file) =
-        staged_tray_shortcut_commands(&app_name, exe, shortcut_icon_location.as_deref())?;
+        staged_tray_shortcut_commands(&app_name, exe, None)?;
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     let script = format!(
         "
@@ -3600,8 +3546,7 @@ pub fn update_me(debug: bool) -> ResultType<()> {
     let version = crate::VERSION.replace("-", ".");
     let size = get_directory_size_kb(&path);
     let build_date = crate::BUILD_DATE;
-    // Use the icon in the previous installation directory if possible.
-    let display_icon = get_custom_icon("", &exe).unwrap_or(exe.to_string());
+    let display_icon = exe.to_string();
 
     fn get_reg_cmd(
         subkey: &str,

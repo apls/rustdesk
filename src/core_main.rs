@@ -54,12 +54,10 @@ pub fn core_main() -> Option<CoreMainAction> {
         return None;
     }
     let mut args = Vec::new();
-    let mut flutter_args = Vec::new();
     let mut i = 0;
     let mut _is_elevate = false;
     let mut _is_run_as_system = false;
     let mut _is_quick_support = false;
-    let mut _is_flutter_invoke_new_connection = false;
     let mut no_server = false;
     let mut arg_exe = Default::default();
     for arg in std::env::args() {
@@ -105,7 +103,6 @@ pub fn core_main() -> Option<CoreMainAction> {
     let click_setup = cfg!(windows) && args.is_empty() && crate::common::is_setup(&arg_exe);
     if click_setup && !config::is_disable_installation() {
         args.push("--install".to_owned());
-        flutter_args.push("--install".to_string());
     }
     if args.contains(&"--noinstall".to_string()) {
         args.clear();
@@ -115,7 +112,6 @@ pub fn core_main() -> Option<CoreMainAction> {
     // clients can continue running as portable applications.
     if config::is_disable_installation() {
         args.retain(|arg| arg != "--install");
-        flutter_args.retain(|arg| arg != "--install");
     }
     if args.len() > 0 {
         if args[0] == "--version" {

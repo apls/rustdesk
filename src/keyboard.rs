@@ -29,19 +29,6 @@ const OS_LOWER_ANDROID: &str = "android";
 
 static KEYBOARD_HOOKED: AtomicBool = AtomicBool::new(false);
 
-// Track key down state for relative mouse mode exit shortcut.
-// macOS: Cmd+G (track G key)
-// Windows/Linux: Ctrl+Alt (track whichever modifier was pressed last)
-// This prevents the exit from retriggering on OS key-repeat.
-
-// Track whether relative mouse mode is currently active.
-// This is set by Flutter via set_relative_mouse_mode_state() and checked
-// by the rdev grab loop to determine if exit shortcuts should be processed.
-
-/// Set the relative mouse mode state from Flutter.
-/// This is called when entering or exiting relative mouse mode.
-
-
 lazy_static::lazy_static! {
     static ref TO_RELEASE: Arc<Mutex<HashMap<Key, Event>>> = Arc::new(Mutex::new(HashMap::new()));
     static ref MODIFIERS_STATE: Mutex<HashMap<Key, bool>> = {
@@ -65,16 +52,11 @@ pub mod client {
 
     /// Tracks grab ownership and serializes transitions across threads.
     ///
-    /// Multiple Flutter isolates (one per session window) call
-    /// `change_grab_status(Run/Wait)` concurrently. Without serialization a
-    /// stale `Wait` from session A can clobber session B's freshly acquired
-    /// grab on any desktop OS.
-    ///
-    /// Windows and macOS are less susceptible in practice because the Flutter
-    /// side triggers `enterView` only after a mouse click inside the window,
-    /// but we cannot rely on that. On Linux/X11, `XGrabKeyboard` can also
-    /// cause a focus-change feedback loop (~10 Hz), so `last_grab` debounces
-    /// spurious `Wait` events that arrive shortly after a `Run`.
+    /// Concurrent sessions can call `change_grab_status(Run/Wait)` at the same
+    /// time; without serialization a stale `Wait` from one session can clobber
+    /// another session's freshly acquired grab. On Linux/X11, `XGrabKeyboard`
+    /// can also cause a focus-change feedback loop (~10 Hz), so `last_grab`
+    /// debounces spurious `Wait` events that arrive shortly after a `Run`.
     #[derive(Default)]
     struct GrabOwnerState {
         owner: Option<u128>,
@@ -458,19 +440,8 @@ fn get_keyboard_mode() -> String {
     "legacy".to_string()
 }
 
-/// Check if exit shortcut for relative mouse mode is active.
-/// Exit shortcuts (only exits, not toggles):
-/// - macOS: Cmd+G
-/// - Windows/Linux: Ctrl+Alt (triggered when both are pressed)
-/// Note: This shortcut is only available in Flutter client. Sciter client does not support relative mouse mode.
-
-/// Notify Flutter to exit relative mouse mode.
-/// Note: This is Flutter-only. Sciter client does not support relative mouse mode.
-
-/// Handle relative mouse mode shortcuts in the rdev grab loop.
-/// Returns true if the event should be blocked from being sent to the peer.
-
-
+/// Start the rdev grab loop that consumes local shortcuts and Unicode packets
+/// before events are sent to the peer.
 fn start_grab_loop() {
     #[cfg(windows)]
     client::set_unicode_input_enabled(
@@ -482,7 +453,6 @@ fn start_grab_loop() {
         let try_handle_keyboard = move |event: Event, key: Key, is_press: bool| -> Option<Event> {
             #[cfg(windows)]
             if crate::platform::windows::keyboard::is_unicode_packet(&event) {
-                // Source 2 sends physical keys asynchronously through Flutter.
                 // Use Source 1 to preserve packet text ordering with Tab/Enter.
                 return (!client::handle_unicode_packet(&event)).then_some(event);
             }

@@ -1499,15 +1499,15 @@ pub fn quit_cm() {
     log::info!("quit cm");
     CLIENTS.write().unwrap().clear();
     // `quit_gui()` ends the process on Windows and macOS, but on Linux it calls
-    // `gtk_main_quit()`, which has no effect in the Flutter connection manager:
+    // `gtk_main_quit()`, which has no effect in the Sciter connection manager:
     // The GTK application loop is already running, so
     // `gtk_main()` is never called. Exit directly instead, otherwise this
     // process keeps running while no longer serving the `_cm` ipc endpoint, so
     // the server can't reuse it and spawns one more connection manager.
     //
-    // NOTE: a client merely disconnecting does not come here, the Flutter side
-    // closes the window then, so this is a fallback rather than an explanation
-    // for the stale processes of #15698.
+    // NOTE: a client merely disconnecting does not come here; the UI closes the window
+    // then, so this is a fallback rather than an explanation for the stale
+    // processes of #15698.
     crate::platform::quit_gui();
 }
 

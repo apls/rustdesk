@@ -1208,7 +1208,6 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
         MOUSE_TYPE_MOVE_RELATIVE => {
             set_relative_mouse_active(conn, true);
             // Clamp delta to prevent extreme/malicious values from reaching OS APIs.
-            // This matches the Flutter client's kMaxRelativeMouseDelta constant.
             const MAX_RELATIVE_MOUSE_DELTA: i32 = 10000;
             let dx = evt
                 .x

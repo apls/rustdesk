@@ -21,9 +21,8 @@ use hbb_common::{
         sync::mpsc,
         time::{Duration as TokioDuration, Instant},
     },
-    whoami, SessionID, Stream,
+    whoami, Stream,
 };
-use rdev::{Event, EventType::*, KeyCode};
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},
@@ -32,7 +31,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc, Mutex, RwLock,
     },
-    time::SystemTime,
 };
 use uuid::Uuid;
 
@@ -365,14 +363,6 @@ impl<T: InvokeUiSession> Session<T> {
             .write()
             .unwrap()
             .save_edge_scroll_edge_thickness(value);
-    }
-
-    pub fn save_flutter_option(&self, k: String, v: String) {
-        self.lc.write().unwrap().save_ui_flutter(k, v);
-    }
-
-    pub fn get_flutter_option(&self, k: String) -> String {
-        self.lc.read().unwrap().get_ui_flutter(&k)
     }
 
     pub fn toggle_option(&self, name: String) {
@@ -884,183 +874,6 @@ impl<T: InvokeUiSession> Session<T> {
         msg_out.set_key_event(key_event);
         self.send(Data::Message(msg_out));
     }
-
-
-    pub fn handle_flutter_raw_key_event(
-        &self,
-        session_id: SessionID,
-        keyboard_mode: &str,
-        name: &str,
-        platform_code: i32,
-        position_code: i32,
-        lock_modes: i32,
-        down_or_up: bool,
-    ) {
-        if name == "flutter_key" {
-            self._handle_key_flutter_simulation(keyboard_mode, platform_code, down_or_up);
-        } else {
-            self._handle_raw_key_non_flutter_simulation(
-                session_id,
-                keyboard_mode,
-                platform_code,
-                position_code,
-                lock_modes,
-                down_or_up,
-            );
-        }
-    }
-
-    fn _handle_raw_key_non_flutter_simulation(
-        &self,
-        session_id: SessionID,
-        keyboard_mode: &str,
-        platform_code: i32,
-        position_code: i32,
-        lock_modes: i32,
-        down_or_up: bool,
-    ) {
-        if position_code < 0 || platform_code < 0 {
-            return;
-        }
-        let platform_code: u32 = platform_code as _;
-        let position_code: KeyCode = position_code as _;
-
-        #[cfg(not(target_os = "windows"))]
-        let key = rdev::key_from_code(position_code) as rdev::Key;
-        // Windows requires special handling
-        #[cfg(target_os = "windows")]
-        let key = rdev::get_win_key(platform_code, position_code);
-
-        let event_type = if down_or_up {
-            KeyPress(key)
-        } else {
-            KeyRelease(key)
-        };
-        let event = Event {
-            time: SystemTime::now(),
-            unicode: None,
-            platform_code,
-            position_code: position_code as _,
-            event_type,
-            usb_hid: 0,
-            #[cfg(windows)]
-            extra_data: 0,
-        };
-        keyboard::client::process_event_with_session(
-            keyboard_mode,
-            &event,
-            Some(lock_modes),
-            self,
-            session_id,
-        );
-    }
-
-    pub fn handle_flutter_key_event(
-        &self,
-        session_id: SessionID,
-        keyboard_mode: &str,
-        character: &str,
-        usb_hid: i32,
-        lock_modes: i32,
-        down_or_up: bool,
-    ) {
-        if character == "flutter_key" {
-            self._handle_key_flutter_simulation(keyboard_mode, usb_hid, down_or_up);
-        } else {
-            self._handle_key_non_flutter_simulation(
-                session_id,
-                keyboard_mode,
-                character,
-                usb_hid,
-                lock_modes,
-                down_or_up,
-            );
-        }
-    }
-
-    fn _handle_key_flutter_simulation(
-        &self,
-        _keyboard_mode: &str,
-        platform_code: i32,
-        down_or_up: bool,
-    ) {
-        // https://github.com/flutter/flutter/blob/master/packages/flutter/lib/src/services/keyboard_key.g.dart#L4356
-        let ctrl_key = match platform_code {
-            0x007f => Some(ControlKey::VolumeMute),
-            0x0080 => Some(ControlKey::VolumeUp),
-            0x0081 => Some(ControlKey::VolumeDown),
-            0x0066 => Some(ControlKey::Power),
-            _ => None,
-        };
-        let Some(ctrl_key) = ctrl_key else { return };
-        let mut key_event = KeyEvent {
-            mode: KeyboardMode::Translate.into(),
-            down: down_or_up,
-            ..Default::default()
-        };
-        key_event.set_control_key(ctrl_key);
-        self.send_key_event(&key_event);
-    }
-
-    fn _handle_key_non_flutter_simulation(
-        &self,
-        session_id: SessionID,
-        keyboard_mode: &str,
-        character: &str,
-        usb_hid: i32,
-        lock_modes: i32,
-        down_or_up: bool,
-    ) {
-        let key = rdev::usb_hid_key_from_code(usb_hid as _);
-
-
-        #[cfg(target_os = "windows")]
-        let platform_code: u32 = rdev::win_code_from_key(key).unwrap_or(0);
-        #[cfg(target_os = "windows")]
-        let position_code: KeyCode = rdev::win_scancode_from_key(key).unwrap_or(0) as _;
-
-        #[cfg(target_os = "linux")]
-        let position_code: KeyCode = rdev::code_from_key(key).unwrap_or(0) as _;
-        // For translate mode.
-        // We need to set the platform code (keysym) if is AltGr.
-        // https://github.com/rustdesk/rustdesk/blob/07cf1b4db5ef2f925efd3b16b87c33ce03c94809/src/keyboard.rs#L1029
-        // https://github.com/flutter/flutter/issues/153811
-        #[cfg(target_os = "linux")]
-        let platform_code: u32 = position_code as _;
-
-        let event_type = if down_or_up {
-            KeyPress(key)
-        } else {
-            KeyRelease(key)
-        };
-        let event = Event {
-            time: SystemTime::now(),
-            unicode: if character.is_empty() {
-                None
-            } else {
-                Some(rdev::UnicodeInfo {
-                    name: Some(character.to_string()),
-                    unicode: character.encode_utf16().collect(),
-                    // is_dead: is not correct here, because flutter cannot detect deadcode for now.
-                    is_dead: false,
-                })
-            },
-            platform_code,
-            position_code: position_code as _,
-            event_type,
-            usb_hid: 0,
-            #[cfg(windows)]
-            extra_data: 0,
-        };
-        keyboard::client::process_event_with_session(
-            keyboard_mode,
-            &event,
-            Some(lock_modes),
-            self,
-            session_id,
-        );
-    }
-
     // TODO: new input handling
     fn _input_key(
         &self,
@@ -1344,7 +1157,7 @@ impl<T: InvokeUiSession> Session<T> {
             } else {
                 // unreachable in normal cases
                 log::warn!(
-                    "The last character is not '}}': {}, auto start is ignored on flutter",
+                    "The last character is not '}}': {}, auto start is ignored",
                     job_str
                 );
                 Some(job_str.to_owned())
@@ -1568,7 +1381,7 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn set_cursor_position(&self, cp: CursorPosition);
     fn set_display(&self, x: i32, y: i32, w: i32, h: i32, cursor_embedded: bool, scale: f64);
     fn switch_display(&self, display: &SwitchDisplay);
-    fn set_peer_info(&self, peer_info: &PeerInfo); // flutter
+    fn set_peer_info(&self, peer_info: &PeerInfo);
     fn set_displays(&self, displays: &Vec<DisplayInfo>);
     fn set_platform_additions(&self, data: &str);
     fn on_connected(&self, conn_type: ConnType);

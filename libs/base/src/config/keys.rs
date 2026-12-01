@@ -108,7 +108,6 @@ pub const OPTION_SHOW_VIRTUAL_MOUSE: &str = "show-virtual-mouse";
 // joystick is the virtual mouse.
 // So `OPTION_SHOW_VIRTUAL_MOUSE` should also be set if `OPTION_SHOW_VIRTUAL_JOYSTICK` is set.
 pub const OPTION_SHOW_VIRTUAL_JOYSTICK: &str = "show-virtual-joystick";
-pub const OPTION_ENABLE_FLUTTER_HTTP_ON_RUST: &str = "enable-flutter-http-on-rust";
 pub const OPTION_ALLOW_ASK_FOR_NOTE: &str = "allow-ask-for-note";
 
 // built-in options
@@ -165,13 +164,6 @@ pub const OPTION_HIDE_POWERED_BY_ME: &str = "hide-powered-by-me";
 pub const OPTION_MAIN_WINDOW_ALWAYS_ON_TOP: &str = "main-window-always-on-top";
 
 // UI local options
-pub const OPTION_FLUTTER_REMOTE_MENUBAR_STATE: &str = "remoteMenubarState";
-pub const OPTION_FLUTTER_PEER_SORTING: &str = "peer-sorting";
-pub const OPTION_FLUTTER_PEER_TAB_INDEX: &str = "peer-tab-index";
-pub const OPTION_FLUTTER_PEER_TAB_ORDER: &str = "peer-tab-order";
-pub const OPTION_FLUTTER_PEER_TAB_VISIBLE: &str = "peer-tab-visible";
-pub const OPTION_FLUTTER_PEER_CARD_UI_TYLE: &str = "peer-card-ui-type";
-pub const OPTION_FLUTTER_CURRENT_AB_NAME: &str = "current-ab-name";
 pub const OPTION_ALLOW_REMOTE_CM_MODIFICATION: &str = "allow-remote-cm-modification";
 pub const OPTION_ALLOW_SYNC_CLIPBOARD_BETWEEN_SESSIONS: &str =
     "allow-sync-clipboard-between-sessions";
@@ -250,13 +242,6 @@ pub const KEYS_LOCAL_SETTINGS: &[&str] = &[
     OPTION_REMOTE_MENUBAR_DRAG_LEFT,
     OPTION_REMOTE_MENUBAR_DRAG_RIGHT,
     OPTION_HIDE_AB_TAGS_PANEL,
-    OPTION_FLUTTER_REMOTE_MENUBAR_STATE,
-    OPTION_FLUTTER_PEER_SORTING,
-    OPTION_FLUTTER_PEER_TAB_INDEX,
-    OPTION_FLUTTER_PEER_TAB_ORDER,
-    OPTION_FLUTTER_PEER_TAB_VISIBLE,
-    OPTION_FLUTTER_PEER_CARD_UI_TYLE,
-    OPTION_FLUTTER_CURRENT_AB_NAME,
     OPTION_DISABLE_FLOATING_WINDOW,
     OPTION_FLOATING_WINDOW_SIZE,
     OPTION_FLOATING_WINDOW_UNTOUCHABLE,
@@ -286,7 +271,6 @@ pub const KEYS_LOCAL_SETTINGS: &[&str] = &[
     OPTION_TOUCH_MODE,
     OPTION_SHOW_VIRTUAL_MOUSE,
     OPTION_SHOW_VIRTUAL_JOYSTICK,
-    OPTION_ENABLE_FLUTTER_HTTP_ON_RUST,
     OPTION_ALLOW_ASK_FOR_NOTE,
 ];
 // DEFAULT_SETTINGS, OVERWRITE_SETTINGS

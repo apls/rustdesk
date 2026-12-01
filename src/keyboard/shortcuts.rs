@@ -304,7 +304,7 @@ pub fn current() -> Arc<Bindings> {
 ///
 /// A bound chord belongs to RustDesk: it is consumed even when the action is
 /// unavailable in the current session (e.g. screenshot on a peer that does not
-/// support it), and the Flutter side then does nothing. It is never forwarded
+/// support it), and the UI then does nothing. It is never forwarded
 /// to the remote, so what a chord does depends on the binding alone, not on
 /// session state the user cannot see.
 pub fn match_event(event: &rdev::Event) -> Option<String> {
@@ -357,8 +357,7 @@ const RELEASE_ACTION_IDS: &[&str] = &[
 ];
 
 pub fn runs_on_release(action_id: &str) -> bool {
-    // A clipboard consent dialog can consume the trigger release. Web keeps
-    // this action on key-down for browser clipboard user activation.
+    // Clipboard keystrokes are included here so a consent dialog cannot swallow the trigger release.
     action_id == action_id::SEND_CLIPBOARD_KEYSTROKES || RELEASE_ACTION_IDS.contains(&action_id)
 }
 

@@ -20,8 +20,8 @@
 //! non-HDR output the pass only applies the scRGB -> sRGB transfer.
 //!
 //! The conversion is automatic and stays on the controlled side on purpose:
-//! the controller renders through Flutter external textures, which are 8-bit
-//! on every desktop platform, so there is nothing to gain from sending HDR.
+//! the controller renders through 8-bit textures on every desktop platform, so
+//! there is nothing to gain from sending HDR.
 //! Real HDR pass-through, if the renderer ever supports it, should follow the
 //! Sunshine/Moonlight pattern instead: an `hdr` capability bit advertised by
 //! the controller behind an explicit user toggle, negotiated like i444.

@@ -618,9 +618,9 @@ pub fn set_cursor_pos(x: i32, y: i32) -> bool {
 /// On Wayland, pointer constraints require the zwp_pointer_constraints_v1
 /// protocol which is compositor-dependent.
 ///
-/// For relative mouse mode on Linux, the Flutter side uses pointer warping
-/// (set_cursor_pos) to re-center the cursor after each movement, which achieves
-/// a similar effect without requiring cursor clipping.
+/// Relative mouse mode relies on pointer warping (`set_cursor_pos`) to
+/// re-center the cursor after each movement, which achieves a similar effect
+/// without requiring cursor clipping.
 ///
 /// Returns true (always succeeds as no-op).
 pub fn clip_cursor(_rect: Option<(i32, i32, i32, i32)>) -> bool {
