@@ -1,0 +1,20 @@
+name: Manual build (publish release)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload-tag:
+        description: "Tag for the published prerelease"
+        type: string
+        default: "nightly"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      upload-artifact: true
+      upload-tag: ${{ inputs.upload-tag }}
+    secrets: inherit
