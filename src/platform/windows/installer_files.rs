@@ -273,6 +273,7 @@ pub(super) mod tests {
     }
 
     #[test]
+    #[ignore = "requires a non-elevated owner: GitHub windows runners use an elevated admin token"]
     fn staged_files_protect_contents_and_remove_unverified_data() {
         const HASH: &str = "304ca1638c5effa6832e0e15b958a8f74847efe4df9c3f3187216e921c168fed";
         let root = std::env::temp_dir().join(format!("rustdesk-staging-{}", uuid::Uuid::new_v4()));
