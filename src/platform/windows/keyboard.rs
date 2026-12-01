@@ -13,22 +13,9 @@ pub(crate) fn handle_unicode_packet(event: &Event, decoder: &mut UnicodePacket) 
     }
     // Tab/Enter use the current session, which can change before the grab owner.
     // Use the same session snapshot for permissions and sending the packet text.
-    #[cfg(feature = "flutter")]
-    let Some(session) = crate::flutter::get_cur_session() else {
-        *decoder = Default::default();
-        return false;
-    };
-    #[cfg(feature = "flutter")]
-    if !*session.server_keyboard_enabled.read().unwrap() || session.lc.read().unwrap().view_only.v {
-        *decoder = Default::default();
-        return false;
-    }
     if matches!(event.event_type, EventType::KeyPress(_)) {
         match decoder.decode(event.position_code) {
             Ok(Some(key_event)) => {
-                #[cfg(feature = "flutter")]
-                session.send_key_event(&key_event);
-                #[cfg(not(feature = "flutter"))]
                 crate::keyboard::send_key_event(&key_event);
             }
             Ok(None) => {}

@@ -17,22 +17,13 @@ from pathlib import Path
 
 # Captured at import, while cwd is still the repo root: before Python 3.9 the main script's __file__
 # stays relative (bpo-20443), so abspath() re-resolves it against the cwd -- and the ubuntu18.04
-# packaging container runs 3.6 and chdir's into flutter/ before it reaches the libdrmtap code.
+# packaging container runs 3.6 and chdir's into the working directory before it reaches the
+# libdrmtap code.
 REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 
 windows = platform.platform().startswith('Windows')
-osx = platform.platform().startswith(
-    'Darwin') or platform.platform().startswith("macOS")
 hbb_name = 'rustdesk' + ('.exe' if windows else '')
 exe_path = 'target/release/' + hbb_name
-if windows:
-    win_arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
-    flutter_build_dir = f'build/windows/{win_arch}/runner/Release/'
-elif osx:
-    flutter_build_dir = 'build/macos/Build/Products/Release/'
-else:
-    flutter_build_dir = 'build/linux/x64/release/bundle/'
-flutter_build_dir_2 = f'flutter/{flutter_build_dir}'
 skip_cargo = False
 
 
@@ -72,10 +63,7 @@ def parse_rc_features(feature):
     def platform_check(platforms):
         if windows:
             return 'windows' in platforms
-        elif osx:
-            return 'osx' in platforms
-        else:
-            return 'linux' in platforms
+        return 'linux' in platforms
 
     def get_all_features():
         features = []
@@ -116,13 +104,11 @@ def make_parser():
         default='',
         help='Integrate features, windows only.'
              'Available: [Not used for now]. Special value is "ALL" and empty "". Default is empty.')
-    parser.add_argument('--flutter', action='store_true',
-                        help='Build flutter package', default=False)
     parser.add_argument(
         '--hwcodec',
         action='store_true',
         help='Enable feature hwcodec' + (
-            '' if windows or osx else ', need libva-dev.')
+            '' if windows else ', need libva-dev.')
     )
     parser.add_argument(
         '--vram',
@@ -140,12 +126,6 @@ def make_parser():
         help='Build with unix file copy paste feature'
     )
     parser.add_argument(
-        '--no-drm',
-        action='store_true',
-        help='Linux only: build without the DRM/KMS capture backend (on by default for Flutter '
-             'builds; it bundles libdrmtap.so, dlopen-ed in-process by the root service)'
-    )
-    parser.add_argument(
         '--print-features',
         action='store_true',
         help='Print the cargo feature list these flags select, and exit without building. For a '
@@ -155,24 +135,18 @@ def make_parser():
     parser.add_argument(
         '--skip-cargo',
         action='store_true',
-        help='Skip cargo build process, only flutter version + Linux supported currently'
+        help='Skip cargo build process'
     )
     if windows:
         parser.add_argument(
             '--skip-portable-pack',
             action='store_true',
-            help='Skip packing, only flutter version + Windows supported'
+            help='Skip packing'
         )
     parser.add_argument(
         "--package",
         type=str
     )
-    if osx:
-        parser.add_argument(
-            '--screencapturekit',
-            action='store_true',
-            help='Enable feature screencapturekit'
-        )
     return parser
 
 
@@ -180,41 +154,6 @@ def make_parser():
 #
 # it assumes all build dependencies are installed in environments
 # Note: do not use it in bare metal, or may break build environments
-def generate_build_script_for_docker():
-    with open("/tmp/build.sh", "w") as f:
-        f.write('''
-            #!/bin/bash
-            # environment
-            export CPATH="$(clang -v 2>&1 | grep "Selected GCC installation: " | cut -d' ' -f4-)/include"
-            # flutter
-            pushd /opt
-            wget https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.0.5-stable.tar.xz
-            tar -xvf flutter_linux_3.0.5-stable.tar.xz
-            export PATH=`pwd`/flutter/bin:$PATH
-            popd
-            # flutter_rust_bridge
-            dart pub global activate ffigen --version 5.0.1
-            pushd /tmp && git clone https://github.com/SoLongAndThanksForAllThePizza/flutter_rust_bridge --depth=1 && popd
-            pushd /tmp/flutter_rust_bridge/frb_codegen && cargo install --path . --locked && popd
-            pushd flutter && flutter pub get && popd
-            ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart
-            # install vcpkg
-            pushd /opt
-            export VCPKG_ROOT=`pwd`/vcpkg
-            git clone https://github.com/microsoft/vcpkg
-            vcpkg/bootstrap-vcpkg.sh
-            popd
-            $VCPKG_ROOT/vcpkg install --x-install-root="$VCPKG_ROOT/installed"
-            # build rustdesk
-            ./build.py --flutter --hwcodec
-        ''')
-    system2("chmod +x /tmp/build.sh")
-    system2("bash /tmp/build.sh")
-
-
-# Downloading third party resources is deprecated.
-# We can use this function in an offline build environment.
-# Even in an online environment, we recommend building third-party resources yourself.
 def download_extract_features(features, res_dir):
     import re
 
@@ -272,7 +211,7 @@ def download_extract_features(features, res_dir):
                 print(f'{feat} extract end')
 
 
-def external_resources(flutter, args, res_dir):
+def external_resources(args, res_dir):
     features = parse_rc_features(args.feature)
     if not features:
         return
@@ -284,55 +223,16 @@ def external_resources(flutter, args, res_dir):
         raise Exception(f'Find file {res_dir}, not a directory')
     os.makedirs(res_dir, exist_ok=True)
     download_extract_features(features, res_dir)
-    if flutter:
-        os.makedirs(flutter_build_dir_2, exist_ok=True)
-        for f in pathlib.Path(res_dir).iterdir():
-            print(f'{f}')
-            if f.is_file():
-                shutil.copy2(f, flutter_build_dir_2)
-            else:
-                shutil.copytree(f, f'{flutter_build_dir_2}{f.stem}')
-
-
-def linux_packaging_branch():
-    """Which packaging path `main()` will take on THIS host.
-
-    MUST mirror the elif chain in main() (pacman / yum / zypper / else), and exists so the drm
-    backend is compiled in only where the package can carry libdrmtap: the `deb` branch
-    (`build_flutter_deb`) and the pacman Flutter branch (PKGBUILD). The yum and zypper branches
-    build Sciter rpms from res/rpm.spec and res/rpm-suse.spec, which do not.
-    """
-    if os.path.isfile('/usr/bin/pacman'):
-        return 'pacman'
-    if os.path.isfile('/usr/bin/yum'):
-        return 'yum'
-    if os.path.isfile('/usr/bin/zypper'):
-        return 'zypper'
-    return 'deb'
 
 
 def get_features(args):
-    features = ['inline'] if not args.flutter else []
+    features = ['inline']
     if args.hwcodec:
         features.append('hwcodec')
     if args.vram:
         features.append('vram')
-    if args.flutter:
-        features.append('flutter')
     if args.unix_file_copy_paste:
         features.append('unix-file-copy-paste')
-    # The backend is off at runtime until the user turns on allow-drm-capture, so every Linux
-    # Flutter package carries it.
-    if (args.flutter and not (windows or osx) and not args.no_drm
-            and linux_packaging_branch() in ('deb', 'pacman')):
-        features.append('drm')
-        # The display wake is its own compile gate on top of `drm`: it reaches a machine whose
-        # screen went dark, which is the unattended case DRM capture is for. It is also switchable
-        # at runtime; see OPTION_ENABLE_DRM_DISPLAY_WAKE.
-        features.append('drm-wake')
-    if osx:
-        if args.screencapturekit:
-            features.append('screencapturekit')
     print("features:", features)
     return features
 
@@ -360,36 +260,6 @@ Description: A remote control software.
     file.close()
 
 
-def ffi_bindgen_function_refactor():
-    # workaround ffigen
-    system2(
-        'sed -i "s/ffi.NativeFunction<ffi.Bool Function(DartPort/ffi.NativeFunction<ffi.Uint8 Function(DartPort/g" flutter/lib/generated_bridge.dart')
-
-
-# libdrmtap is fetched at build time from the rustdesk-org fork at a pinned
-# commit — the same way rustdesk sources its other native build deps (vcpkg,
-# flutter_rust_bridge, ...), rather than carrying a git submodule. It is the ONLY
-# pin for the drm backend: rustdesk dlopens this .so at runtime and does not depend on
-# the libdrmtap-sys crate (whose build.rs would statically link the C tree, a helper and
-# libdrm/seccomp/cap). DRMTAP_REPO, DRMTAP_SHA and DRMTAP_PREBUILT_DIR override it for local testing
-# or another fork, and each requires DRMTAP_ALLOW_UNPINNED=1 alongside it (see below).
-# The commit is fetched directly by sha, so no branch or tag name takes part in the build: see
-# build_libdrmtap_so(). This is the SINGLE source of truth for the pin, deliberately not duplicated in
-# any workflow, so a bump is one edit here (plus the informational version comment in
-# libs/scrap/Cargo.toml). This commit is libdrmtap v0.6.1.
-LIBDRMTAP_REPO_PINNED = 'https://github.com/rustdesk-org/libdrmtap'
-LIBDRMTAP_SHA_PINNED = '12600215d37ae66417a8dcef1e56c01ccf2933ac'
-LIBDRMTAP_REPO = os.environ.get('DRMTAP_REPO', LIBDRMTAP_REPO_PINNED)
-LIBDRMTAP_SHA = os.environ.get('DRMTAP_SHA', LIBDRMTAP_SHA_PINNED)
-# Every way of getting a different .so than the pin needs the same explicit opt-in. Otherwise the
-# claim this feature rests on -- that the privileged capture library is the reviewed object at
-# LIBDRMTAP_SHA_PINNED -- would hold only as long as nobody happened to have one of these set, and a
-# build that silently used something else would be indistinguishable from one that did not.
-# DRMTAP_PREBUILT_DIR is in the list because it is the widest of the three: it skips both the fetch
-# and the sha verification and hands over an object built from nothing this script can see.
-DRMTAP_UNPINNED_OK = os.environ.get('DRMTAP_ALLOW_UNPINNED') == '1'
-
-
 def _prebuilt_dir_is_the_pinned_checkout(prebuilt_dir):
     # A .so built from this repo's own third_party/libdrmtap at the pinned sha is the pinned object,
     # not an override, so it must not need the opt-in. This is how CI hands the library from a step
@@ -409,7 +279,7 @@ def _prebuilt_dir_is_the_pinned_checkout(prebuilt_dir):
 
 
 def _validate_libdrmtap_pin():
-    # Called from build_libdrmtap_so(), NOT at import: a build without drm (--no-drm) must stay
+    # Called from build_libdrmtap_so(), NOT at import: a build without drm must stay
     # byte-identical to upstream in behaviour too, and leftover DRMTAP_* variables in the
     # environment (or a malformed sha) must not be able to fail a build that never touches
     # libdrmtap.
@@ -611,7 +481,7 @@ def assert_so_satisfies_the_runtime_abi_gate(so_path):
         print(f'[drm] cannot read a version out of {so_path}; skipping the ABI-gate cross-check')
         return
     so_ver = tuple(int(g) for g in m.groups())
-    # REPO_ROOT, not abspath(__file__): both callers have chdir'd into flutter/ by now.
+    # REPO_ROOT, not abspath(__file__): callers may have changed the working directory.
     gate_path = os.path.join(REPO_ROOT, 'libs', 'scrap', 'src', 'common', 'drmtap_dl.rs')
     with open(gate_path) as f:
         gate_src = f.read()
@@ -655,65 +525,6 @@ def stage_libdrmtap_into_deb(so_path):
     system2(f'ln -sf "{so_basename}" tmpdeb/usr/lib/rustdesk/libdrmtap.so.0')
 
 
-def build_flutter_deb(version, features):
-    if not skip_cargo:
-        system2(f'cargo build --locked --features {features} --lib --release')
-        ffi_bindgen_function_refactor()
-    os.chdir('flutter')
-    system2('flutter build linux --release')
-    system2('mkdir -p tmpdeb/usr/bin/')
-    system2('mkdir -p tmpdeb/usr/share/rustdesk')
-    system2('mkdir -p tmpdeb/usr/share/rustdesk/files/systemd/')
-    system2('mkdir -p tmpdeb/usr/share/icons/hicolor/256x256/apps/')
-    system2('mkdir -p tmpdeb/usr/share/icons/hicolor/scalable/apps/')
-    system2('mkdir -p tmpdeb/usr/share/applications/')
-    system2('mkdir -p tmpdeb/usr/share/polkit-1/actions')
-    system2('rm tmpdeb/usr/bin/rustdesk || true')
-    system2(
-        f'cp -r {flutter_build_dir}/* tmpdeb/usr/share/rustdesk/')
-    system2(
-        'cp ../res/rustdesk.service tmpdeb/usr/share/rustdesk/files/systemd/')
-    system2(
-        'cp ../res/128x128@2x.png tmpdeb/usr/share/icons/hicolor/256x256/apps/rustdesk.png')
-    system2(
-        'cp ../res/scalable.svg tmpdeb/usr/share/icons/hicolor/scalable/apps/rustdesk.svg')
-    system2(
-        'cp ../res/rustdesk.desktop tmpdeb/usr/share/applications/rustdesk.desktop')
-    system2(
-        'cp ../res/rustdesk-link.desktop tmpdeb/usr/share/applications/rustdesk-link.desktop')
-    system2(
-        "echo \"#!/bin/sh\" >> tmpdeb/usr/share/rustdesk/files/polkit && chmod a+x tmpdeb/usr/share/rustdesk/files/polkit")
-    # Bundle libdrmtap.so only when this build actually enabled the `drm` feature (not with
-    # --no-drm). The root service dlopens it in-process by absolute path.
-    # `features` is the comma-joined string, so split it: a bare substring test would also match any
-    # future feature merely containing "drm" (drm-lease, vaapi-drm).
-    ships_so = 'drm' in features.split(',')
-    if ships_so:
-        # Same artifact assertion as the --package path. Under --skip-cargo nothing here rebuilt the
-        # binary, so `features` says what was ASKED for while the staged bundle can be anything.
-        assert_staged_binary_is_drm()
-        stage_libdrmtap_into_deb(build_libdrmtap_so())
-
-    system2('mkdir -p tmpdeb/DEBIAN')
-    generate_control_file(version)
-    system2('cp -a ../res/DEBIAN/* tmpdeb/DEBIAN/')
-    md5_file_folder("tmpdeb/")
-    system2('dpkg-deb -b tmpdeb rustdesk.deb;')
-
-    system2('/bin/rm -rf tmpdeb/')
-    system2('/bin/rm -rf ../res/DEBIAN/control')
-    os.rename('rustdesk.deb', '../rustdesk-%s.deb' % version)
-    os.chdir("..")
-
-
-DRMTAP_DLOPEN_MARKER = b'/usr/lib/rustdesk/libdrmtap.so.0'
-# Present only when `drm-wake` is compiled in: the runtime option constant is itself
-# #[cfg(feature = "drm-wake")] (src/ipc/drm.rs). The dlopen marker above cannot stand in for it -
-# `--features drm` alone produces a binary that carries the dlopen path and NO wake code, and that
-# is exactly the deb this assertion is here to refuse.
-DRMTAP_WAKE_MARKER = b'enable-drm-display-wake'
-
-
 def _carries_drmtap_marker(path, marker=DRMTAP_DLOPEN_MARKER):
     # Chunked, with an overlap of len(marker)-1 so the marker cannot be missed at a chunk boundary:
     # librustdesk.so is ~45 MB and there is no reason to hold it all in memory, and the `with`
@@ -743,7 +554,7 @@ def assert_staged_binary_is_drm():
             f'the build enabled drm but the staged bundle does not look like a drm build (no '
             f'{DRMTAP_DLOPEN_MARKER.decode()} dlopen path in {binaries or "any staged binary"}); '
             'the cargo line that produced it is missing the feature: --features ...,drm,drm-wake '
-            '(or pass --no-drm)')
+            'with a non-drm feature set')
     # And the WAKE half: get_features enables `drm-wake` with `drm`, and the dlopen marker above
     # does not tell them apart -- `--features drm` alone carries it and has no wake code at all.
     if not any(_carries_drmtap_marker(p, DRMTAP_WAKE_MARKER) for p in binaries):
@@ -754,7 +565,6 @@ def assert_staged_binary_is_drm():
 
 
 def build_deb_from_folder(version, binary_folder):
-    os.chdir('flutter')
     system2('mkdir -p tmpdeb/usr/bin/')
     system2('mkdir -p tmpdeb/usr/share/rustdesk')
     system2('mkdir -p tmpdeb/usr/share/rustdesk/files/systemd/')
@@ -764,28 +574,28 @@ def build_deb_from_folder(version, binary_folder):
     system2('mkdir -p tmpdeb/usr/share/polkit-1/actions')
     system2('rm tmpdeb/usr/bin/rustdesk || true')
     system2(
-        f'cp -r ../{binary_folder}/* tmpdeb/usr/share/rustdesk/')
+        f'cp -r {binary_folder}/* tmpdeb/usr/share/rustdesk/')
     system2(
-        'cp ../res/rustdesk.service tmpdeb/usr/share/rustdesk/files/systemd/')
+        'cp res/rustdesk.service tmpdeb/usr/share/rustdesk/files/systemd/')
     system2(
-        'cp ../res/128x128@2x.png tmpdeb/usr/share/icons/hicolor/256x256/apps/rustdesk.png')
+        'cp res/128x128@2x.png tmpdeb/usr/share/icons/hicolor/256x256/apps/rustdesk.png')
     system2(
-        'cp ../res/scalable.svg tmpdeb/usr/share/icons/hicolor/scalable/apps/rustdesk.svg')
+        'cp res/scalable.svg tmpdeb/usr/share/icons/hicolor/scalable/apps/rustdesk.svg')
     system2(
-        'cp ../res/rustdesk.desktop tmpdeb/usr/share/applications/rustdesk.desktop')
+        'cp res/rustdesk.desktop tmpdeb/usr/share/applications/rustdesk.desktop')
     system2(
-        'cp ../res/rustdesk-link.desktop tmpdeb/usr/share/applications/rustdesk-link.desktop')
+        'cp res/rustdesk-link.desktop tmpdeb/usr/share/applications/rustdesk-link.desktop')
     system2(
         "echo \"#!/bin/sh\" >> tmpdeb/usr/share/rustdesk/files/polkit && chmod a+x tmpdeb/usr/share/rustdesk/files/polkit")
     # Where the capture library comes from for a `--package <folder>` drm build. Two shapes are
     # supported, because two exist in practice: a bundle that already carries libdrmtap.so.0.*
     # (someone staged it, e.g. a CI artifact), and a plain bundle, which is what every build path
-    # here actually produces -- the flutter deb builds the library straight into the staged deb, so
+    # here actually produces -- the deb builds the library straight into the staged folder, so
     # nothing ever puts it inside the bundle folder.
     bundled_glob = glob.glob('tmpdeb/usr/share/rustdesk/libdrmtap.so.0.*')
     bundle_carries_so = any(os.path.isfile(p) and not os.path.islink(p) for p in bundled_glob)
     # `--package` compiles nothing, so only the staged binary knows whether it is a drm build; a
-    # Sciter or --no-drm bundle must not get libdrmtap.
+    # non-drm bundle must not get libdrmtap.
     want_drm = any(_carries_drmtap_marker(p)
                    for p in glob.glob('tmpdeb/usr/share/rustdesk/lib/librustdesk.so')
                    + glob.glob('tmpdeb/usr/share/rustdesk/rustdesk') if os.path.isfile(p))
@@ -809,89 +619,19 @@ def build_deb_from_folder(version, binary_folder):
             system2(f'rm -f "{so}"')
             system2('rm -f tmpdeb/usr/share/rustdesk/libdrmtap.so tmpdeb/usr/share/rustdesk/libdrmtap.so.0')
         else:
-            # Build it here, exactly as the flutter deb path does (build_libdrmtap_so asserts the
+            # Build it here (build_libdrmtap_so asserts the
             # EGL backend itself). The library is independent of the staged binary.
             stage_libdrmtap_into_deb(build_libdrmtap_so())
 
     system2('mkdir -p tmpdeb/DEBIAN')
     generate_control_file(version)
-    system2('cp -a ../res/DEBIAN/* tmpdeb/DEBIAN/')
+    system2('cp -a res/DEBIAN/* tmpdeb/DEBIAN/')
     md5_file_folder("tmpdeb/")
     system2('dpkg-deb -b tmpdeb rustdesk.deb;')
 
     system2('/bin/rm -rf tmpdeb/')
-    system2('/bin/rm -rf ../res/DEBIAN/control')
-    os.rename('rustdesk.deb', '../rustdesk-%s.deb' % version)
-    os.chdir("..")
-
-
-def build_flutter_dmg(version, features):
-    if not skip_cargo:
-        # set minimum osx build target, now is 10.14, which is the same as the flutter xcode project
-        system2(
-            f'MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --locked --features {features} --release')
-    # copy dylib
-    system2(
-        "cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib")
-    os.chdir('flutter')
-    # cargo builds a single-arch dylib for the host; restrict Xcode to the same arch
-    # so the universal-by-default ARCHS_STANDARD doesn't try to link a missing slice.
-    # FLUTTER_XCODE_* env vars are forwarded to xcodebuild as build settings.
-    mac_arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
-    system2(
-        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release')
-    system2('cp -rf ../target/release/service ./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/')
-    '''
-    system2(
-        "create-dmg --volname \"RustDesk Installer\" --window-pos 200 120 --window-size 800 400 --icon-size 100 --app-drop-link 600 185 --icon RustDesk.app 200 190 --hide-extension RustDesk.app rustdesk.dmg ./build/macos/Build/Products/Release/RustDesk.app")
-    os.rename("rustdesk.dmg", f"../rustdesk-{version}.dmg")
-    '''
-    os.chdir("..")
-
-
-def build_flutter_arch_manjaro(version, features):
-    if not skip_cargo:
-        system2(f'cargo build --locked --features {features} --lib --release')
-    ffi_bindgen_function_refactor()
-    os.chdir('flutter')
-    system2('flutter build linux --release')
-    system2(f'strip {flutter_build_dir}/lib/librustdesk.so')
-    # PKGBUILD installs the library from third_party/libdrmtap/build-pkg.
-    if 'drm' in features.split(','):
-        build_libdrmtap_so()
-    os.chdir('../res')
-    system2('HBB=`pwd`/.. FLUTTER=1 makepkg -f')
-
-
-def build_flutter_windows(version, features, skip_portable_pack):
-    if not skip_cargo:
-        system2(f'cargo build --locked --features {features} --lib --release')
-        if not os.path.exists("target/release/librustdesk.dll"):
-            print("cargo build failed, please check rust source code.")
-            exit(-1)
-    os.chdir('flutter')
-    system2('flutter build windows --release')
-    os.chdir('..')
-    shutil.copy2('target/release/deps/dylib_virtual_display.dll',
-                 flutter_build_dir_2)
-    if skip_portable_pack:
-        return
-    os.chdir('libs/portable')
-    system2('pip3 install -r requirements.txt')
-    system2(
-        f'python3 ./generate.py -f ../../{flutter_build_dir_2} -o . -e ../../{flutter_build_dir_2}/rustdesk.exe')
-    os.chdir('../..')
-    if os.path.exists('./rustdesk_portable.exe'):
-        os.replace('./target/release/rustdesk-portable-packer.exe',
-                   './rustdesk_portable.exe')
-    else:
-        os.rename('./target/release/rustdesk-portable-packer.exe',
-                  './rustdesk_portable.exe')
-    print(
-        f'output location: {os.path.abspath(os.curdir)}/rustdesk_portable.exe')
-    os.rename('./rustdesk_portable.exe', f'./rustdesk-{version}-install.exe')
-    print(
-        f'output location: {os.path.abspath(os.curdir)}/rustdesk-{version}-install.exe')
+    system2('/bin/rm -rf res/DEBIAN/control')
+    os.rename('rustdesk.deb', 'rustdesk-%s.deb' % version)
 
 
 def main():
@@ -918,9 +658,7 @@ def main():
         system2('git checkout src/ui/common.tis')
     version = get_version()
     features = ','.join(get_features(args))
-    flutter = args.flutter
-    if not flutter:
-        system2('python3 res/inline-sciter.py')
+    system2('python3 res/inline-sciter.py')
     print(args.skip_cargo)
     if args.skip_cargo:
         skip_cargo = True
@@ -930,16 +668,13 @@ def main():
         build_deb_from_folder(version, package)
         return
     res_dir = 'resources'
-    external_resources(flutter, args, res_dir)
+    external_resources(args, res_dir)
     if windows:
         # build virtual display dynamic library
         os.chdir('libs/virtual_display/dylib')
         system2('cargo build --locked --release')
         os.chdir('../../..')
 
-        if flutter:
-            build_flutter_windows(version, features, args.skip_portable_pack)
-            return
         system2('cargo build --locked --release --features ' + features)
         # system2('upx.exe target/release/rustdesk.exe')
         system2('mv target/release/rustdesk.exe target/release/RustDesk.exe')
@@ -962,14 +697,11 @@ def main():
     elif os.path.isfile('/usr/bin/pacman'):
         # pacman -S -needed base-devel
         system2("sed -i 's/pkgver=.*/pkgver=%s/g' res/PKGBUILD" % version)
-        if flutter:
-            build_flutter_arch_manjaro(version, features)
-        else:
-            system2('cargo build --locked --release --features ' + features)
-            system2('git checkout src/ui/common.tis')
-            system2('strip target/release/rustdesk')
-            system2('ln -s res/pacman_install && ln -s res/PKGBUILD')
-            system2('HBB=`pwd` makepkg -f')
+        system2('cargo build --locked --release --features ' + features)
+        system2('git checkout src/ui/common.tis')
+        system2('strip target/release/rustdesk')
+        system2('ln -s res/pacman_install && ln -s res/PKGBUILD')
+        system2('HBB=`pwd` makepkg -f')
         system2('mv rustdesk-%s-0-x86_64.pkg.tar.zst rustdesk-%s-manjaro-arch.pkg.tar.zst' % (
             version, version))
         # pacman -U ./rustdesk.pkg.tar.zst
@@ -994,81 +726,26 @@ def main():
                 version, version))
         # yum localinstall rustdesk.rpm
     else:
-        if flutter:
-            if osx:
-                build_flutter_dmg(version, features)
-                pass
-            else:
-                # system2(
-                #     'mv target/release/bundle/deb/rustdesk*.deb ./flutter/rustdesk.deb')
-                build_flutter_deb(version, features)
-        else:
-            system2('cargo --locked bundle --release --features ' + features)
-            if osx:
-                system2(
-                    'strip target/release/bundle/osx/RustDesk.app/Contents/MacOS/rustdesk')
-                system2(
-                    'cp libsciter.dylib target/release/bundle/osx/RustDesk.app/Contents/MacOS/')
-                # https://github.com/sindresorhus/create-dmg
-                system2('/bin/rm -rf *.dmg')
-                pa = os.environ.get('P')
-                if pa:
-                    system2('''
-    # buggy: rcodesign sign ... path/*, have to sign one by one
-    # install rcodesign via cargo install apple-codesign
-    #rcodesign sign --p12-file ~/.p12/rustdesk-developer-id.p12 --p12-password-file ~/.p12/.cert-pass --code-signature-flags runtime ./target/release/bundle/osx/RustDesk.app/Contents/MacOS/rustdesk
-    #rcodesign sign --p12-file ~/.p12/rustdesk-developer-id.p12 --p12-password-file ~/.p12/.cert-pass --code-signature-flags runtime ./target/release/bundle/osx/RustDesk.app/Contents/MacOS/libsciter.dylib
-    #rcodesign sign --p12-file ~/.p12/rustdesk-developer-id.p12 --p12-password-file ~/.p12/.cert-pass --code-signature-flags runtime ./target/release/bundle/osx/RustDesk.app
-    # goto "Keychain Access" -> "My Certificates" for below id which starts with "Developer ID Application:"
-    codesign -s "Developer ID Application: {0}" --force --options runtime  ./target/release/bundle/osx/RustDesk.app/Contents/MacOS/*
-    codesign -s "Developer ID Application: {0}" --force --options runtime  ./target/release/bundle/osx/RustDesk.app
-    '''.format(pa))
-                system2(
-                    'create-dmg "RustDesk %s.dmg" "target/release/bundle/osx/RustDesk.app"' % version)
-                os.rename('RustDesk %s.dmg' %
-                          version, 'rustdesk-%s.dmg' % version)
-                if pa:
-                    system2('''
-    # https://pyoxidizer.readthedocs.io/en/apple-codesign-0.14.0/apple_codesign.html
-    # https://pyoxidizer.readthedocs.io/en/stable/tugger_code_signing.html
-    # https://developer.apple.com/developer-id/
-    # goto xcode and login with apple id, manager certificates (Developer ID Application and/or Developer ID Installer) online there (only download and double click (install) cer file can not export p12 because no private key)
-    #rcodesign sign --p12-file ~/.p12/rustdesk-developer-id.p12 --p12-password-file ~/.p12/.cert-pass --code-signature-flags runtime ./rustdesk-{1}.dmg
-    codesign -s "Developer ID Application: {0}" --force --options runtime ./rustdesk-{1}.dmg
-    # https://appstoreconnect.apple.com/access/api
-    # https://gregoryszorc.com/docs/apple-codesign/stable/apple_codesign_getting_started.html#apple-codesign-app-store-connect-api-key
-    # p8 file is generated when you generate api key (can download only once)
-    rcodesign notary-submit --api-key-path ../.p12/api-key.json  --staple rustdesk-{1}.dmg
-    # verify:  spctl -a -t exec -v /Applications/RustDesk.app
-    '''.format(pa, version))
-                else:
-                    print('Not signed')
-            else:
-                # build deb package
-                system2(
-                    'mv target/release/bundle/deb/rustdesk*.deb ./rustdesk.deb')
-                system2('dpkg-deb -R rustdesk.deb tmpdeb')
-                system2('mkdir -p tmpdeb/usr/share/rustdesk/files/systemd/')
-                system2('mkdir -p tmpdeb/usr/share/icons/hicolor/256x256/apps/')
-                system2('mkdir -p tmpdeb/usr/share/icons/hicolor/scalable/apps/')
-                system2(
-                    'cp res/rustdesk.service tmpdeb/usr/share/rustdesk/files/systemd/')
-                system2(
-                    'cp res/128x128@2x.png tmpdeb/usr/share/icons/hicolor/256x256/apps/rustdesk.png')
-                system2(
-                    'cp res/scalable.svg tmpdeb/usr/share/icons/hicolor/scalable/apps/rustdesk.svg')
-                system2(
-                    'cp res/rustdesk.desktop tmpdeb/usr/share/applications/rustdesk.desktop')
-                system2(
-                    'cp res/rustdesk-link.desktop tmpdeb/usr/share/applications/rustdesk-link.desktop')
-                os.system('cp -a DEBIAN/* tmpdeb/DEBIAN/')
-                system2('strip tmpdeb/usr/bin/rustdesk')
-                system2('mkdir -p tmpdeb/usr/share/rustdesk')
-                system2('mv tmpdeb/usr/bin/rustdesk tmpdeb/usr/share/rustdesk/')
-                system2('cp libsciter-gtk.so tmpdeb/usr/share/rustdesk/')
-                md5_file_folder("tmpdeb/")
-                system2('dpkg-deb -b tmpdeb rustdesk.deb; /bin/rm -rf tmpdeb/')
-                os.rename('rustdesk.deb', 'rustdesk-%s.deb' % version)
+        system2('cargo --locked bundle --release --features ' + features)
+        # build deb package
+        system2('mv target/release/bundle/deb/rustdesk*.deb ./rustdesk.deb')
+        system2('dpkg-deb -R rustdesk.deb tmpdeb')
+        system2('mkdir -p tmpdeb/usr/share/rustdesk/files/systemd/')
+        system2('mkdir -p tmpdeb/usr/share/icons/hicolor/256x256/apps/')
+        system2('mkdir -p tmpdeb/usr/share/icons/hicolor/scalable/apps/')
+        system2('cp res/rustdesk.service tmpdeb/usr/share/rustdesk/files/systemd/')
+        system2('cp res/128x128@2x.png tmpdeb/usr/share/icons/hicolor/256x256/apps/rustdesk.png')
+        system2('cp res/scalable.svg tmpdeb/usr/share/icons/hicolor/scalable/apps/rustdesk.svg')
+        system2('cp res/rustdesk.desktop tmpdeb/usr/share/applications/rustdesk.desktop')
+        system2('cp res/rustdesk-link.desktop tmpdeb/usr/share/applications/rustdesk-link.desktop')
+        os.system('cp -a DEBIAN/* tmpdeb/DEBIAN/')
+        system2('strip tmpdeb/usr/bin/rustdesk')
+        system2('mkdir -p tmpdeb/usr/share/rustdesk')
+        system2('mv tmpdeb/usr/bin/rustdesk tmpdeb/usr/share/rustdesk/')
+        system2('cp libsciter-gtk.so tmpdeb/usr/share/rustdesk/')
+        md5_file_folder("tmpdeb/")
+        system2('dpkg-deb -b tmpdeb rustdesk.deb; /bin/rm -rf tmpdeb/')
+        os.rename('rustdesk.deb', 'rustdesk-%s.deb' % version)
 
 
 def md5_file(fn):

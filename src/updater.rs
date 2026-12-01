@@ -25,50 +25,8 @@ use std::{
 #[cfg(target_os = "windows")]
 use std::path::PathBuf;
 
-#[cfg(target_os = "macos")]
-use std::os::{
-    fd::AsRawFd,
-    unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-};
 
-#[cfg(target_os = "macos")]
-struct MacUpdateLock {
-    _file: std::fs::File,
-}
 
-#[cfg(target_os = "macos")]
-fn acquire_mac_update_lock() -> ResultType<MacUpdateLock> {
-    let path = std::path::PathBuf::from("/var/run/rustdesk-update.lock");
-    let handle = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .custom_flags(hbb_common::libc::O_NOFOLLOW | hbb_common::libc::O_CLOEXEC)
-        .open(&path)?;
-    let metadata = handle.metadata()?;
-    if !metadata.file_type().is_file() || metadata.uid() != 0 {
-        bail!("[root-update] update lock is not a root-owned regular file");
-    }
-    handle.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-
-    // Keep the descriptor open through update preparation and detached-script
-    // launch. O_CLOEXEC means this lock does not cover the detached bundle
-    // swap; flock is released when this guard is dropped or the process exits.
-    let lock_result = unsafe {
-        hbb_common::libc::flock(
-            handle.as_raw_fd(),
-            hbb_common::libc::LOCK_EX | hbb_common::libc::LOCK_NB,
-        )
-    };
-    if lock_result != 0 {
-        let err = std::io::Error::last_os_error();
-        if err.kind() == std::io::ErrorKind::WouldBlock {
-            bail!("[root-update] another update is already running");
-        }
-        return Err(err.into());
-    }
-    Ok(MacUpdateLock { _file: handle })
-}
 
 enum UpdateMsg {
     CheckUpdate,
@@ -123,12 +81,12 @@ pub fn has_no_active_conns() -> bool {
     conns.is_empty() && has_no_controlling_conns()
 }
 
-#[cfg(any(not(target_os = "windows"), feature = "flutter"))]
+#[cfg(target_os = "linux")]
 fn has_no_controlling_conns() -> bool {
     CONTROLLING_SESSION_COUNT.load(Ordering::SeqCst) == 0
 }
 
-#[cfg(not(any(not(target_os = "windows"), feature = "flutter")))]
+#[cfg(windows)]
 fn has_no_controlling_conns() -> bool {
     let app_exe = format!("{}.exe", crate::get_app_name().to_lowercase());
     for arg in [
@@ -189,10 +147,6 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
 fn check_update(manually: bool) -> ResultType<()> {
     // On macOS, auto-update is handled by check_update_as_root() in the service process.
     // The shared check_update() path is only used for manual update checks from the GUI.
-    #[cfg(target_os = "macos")]
-    if !manually {
-        return Ok(());
-    }
     #[cfg(target_os = "windows")]
     let update_msi = crate::platform::is_msi_installed()? && !crate::is_custom_client();
     #[cfg(not(target_os = "windows"))]
@@ -232,17 +186,6 @@ fn check_update(manually: bool) -> ResultType<()> {
         if has_no_active_conns() {
             #[cfg(target_os = "windows")]
             update_new_version(update_msi, version, &file_path, &artifact.sha256);
-            #[cfg(target_os = "macos")]
-            {
-                let Some(file_path) = file_path.to_str() else {
-                    bail!("Invalid UTF-8 path: {}", file_path.display());
-                };
-                crate::platform::macos::update_to_verified_dmg(
-                    file_path,
-                    &artifact.sha256,
-                    Some(artifact.size),
-                )?;
-            }
         }
     }
     Ok(())
@@ -388,249 +331,9 @@ fn update_new_version(update_msi: bool, version: &str, file_path: &PathBuf, expe
 /// all GUI users, including the login-window server at UID 0. Falls back to
 /// false (assumes sessions active) on any IPC error to avoid updating during
 /// an unknown session state.
-#[cfg(target_os = "macos")]
-pub fn has_no_active_conns_ipc() -> bool {
-    let result = match hbb_common::tokio::runtime::Runtime::new() {
-        Ok(rt) => rt.block_on(query_no_active_conns_ipc()),
-        Err(err) => Err(hbb_common::anyhow::anyhow!(
-            "failed to create IPC runtime: {err}"
-        )),
-    };
-    match result {
-        Ok(no_active_conns) => no_active_conns,
-        Err(err) => {
-            log::warn!(
-                "[root-update] Unable to determine active connection state; deferring update: {}",
-                err
-            );
-            false
-        }
-    }
-}
 
-#[cfg(target_os = "macos")]
-async fn query_no_active_conns_ipc() -> ResultType<bool> {
-    const IPC_TIMEOUT_MS: u64 = 1_000;
-    // An empty GUI user set maps to UID 0 so LoginWindow must also confirm it is idle.
-    let uids = crate::platform::get_logged_in_uids();
-    for uid in uids {
-        let mut conn = crate::ipc::connect_for_uid(IPC_TIMEOUT_MS, uid, "")
-            .await
-            .map_err(|err| {
-                hbb_common::anyhow::anyhow!("IPC connection failed for uid {uid}: {err}")
-            })?;
-        conn.send(&crate::ipc::Data::HasNoActiveConns(None))
-            .await
-            .map_err(|err| hbb_common::anyhow::anyhow!("IPC send failed for uid {uid}: {err}"))?;
-        match conn.next_timeout(IPC_TIMEOUT_MS).await {
-            Ok(Some(crate::ipc::Data::HasNoActiveConns(Some(true)))) => {}
-            Ok(Some(crate::ipc::Data::HasNoActiveConns(Some(false)))) => return Ok(false),
-            Ok(Some(_)) => bail!("unexpected active-connection IPC response for uid {uid}"),
-            Ok(None) => bail!("active-connection IPC closed for uid {uid}"),
-            Err(err) => bail!("active-connection IPC failed for uid {uid}: {err}"),
-        }
-    }
-    Ok(true)
-}
 
-#[cfg(target_os = "macos")]
-fn wait_for_failed_update_retry() {
-    const FAILURE_MARKER: &str = "/var/root/.rustdeskupdate_failed";
-    let marker = std::path::Path::new(FAILURE_MARKER);
-    if !marker.exists() {
-        return;
-    }
-
-    // The updater script records failure immediately before launchd restarts
-    // the old daemon. Preserve the retry deadline across that restart instead
-    // of consuming the marker and retrying the same broken release in 30 sec.
-    let remaining = std::fs::metadata(marker)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| {
-            std::time::SystemTime::now()
-                .duration_since(modified)
-                .ok()
-        })
-        .map(|elapsed| RETRY_INTERVAL.saturating_sub(elapsed))
-        .unwrap_or(RETRY_INTERVAL);
-    if !remaining.is_zero() {
-        log::info!(
-            "[root-update] Previous update failed; retrying in {} seconds.",
-            remaining.as_secs()
-        );
-        std::thread::sleep(remaining);
-    }
-    match std::fs::remove_file(marker) {
-        Ok(()) => log::info!("[root-update] Previous update retry interval elapsed."),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => log::warn!("[root-update] Failed to clear failure marker: {}", err),
-    }
-}
 
 /// Starts the background silent auto-update scheduler for macOS.
 /// Called from `start_os_service()` which runs as root via LaunchDaemon.
-#[cfg(target_os = "macos")]
-pub fn start_auto_update_macos() {
-    let spawn_result = std::thread::Builder::new()
-        .name("rustdesk-auto-update".to_owned())
-        .spawn(|| {
-            log::info!("[root-update] Auto-update scheduler thread started.");
-            std::thread::sleep(INITIAL_CHECK_DELAY);
-            wait_for_failed_update_retry();
-            let mut interval = DUR_ONE_DAY;
-            loop {
-                log::info!("[root-update] Running scheduled update check...");
-                let no_active_conns = has_no_active_conns_ipc();
-                if !no_active_conns {
-                    log::info!("[root-update] Active session in progress, retrying in 10 min.");
-                    interval = MIN_INTERVAL;
-                } else {
-                    match check_update_as_root() {
-                        Ok(update_started) => {
-                            if update_started {
-                                // The replacement script is detached and may fail
-                                // after this process returns. Always retry at the
-                                // failure interval until the new daemon replaces us.
-                                interval = RETRY_INTERVAL;
-                            } else {
-                                interval = DUR_ONE_DAY;
-                            }
-                        }
-                        Err(e) => {
-                            log::error!("[root-update] Update check failed: {}", e);
-                            interval = RETRY_INTERVAL;
-                        }
-                    }
-                }
-                std::thread::sleep(interval);
-            }
-        });
-    if let Err(err) = spawn_result {
-        log::error!("[root-update] Failed to start scheduler thread: {}", err);
-    }
-}
 
-#[cfg(target_os = "macos")]
-pub fn check_update_as_root() -> ResultType<bool> {
-    let _update_lock = acquire_mac_update_lock()?;
-    // Allow-auto-update setting
-    if !config::Config::get_bool_option(keys::OPTION_ALLOW_AUTO_UPDATE) {
-        log::info!("[root-update] Auto update is disabled, skipping.");
-        return Ok(false);
-    }
-    if crate::is_custom_client() {
-        log::info!("[root-update] Custom client detected, skipping stock update.");
-        return Ok(false);
-    }
-    // Clean up only old temp dirs from previous failed updates. The detached
-    // installer keeps using its update directory after this process exits and
-    // releases the advisory lock, so a newly-started daemon must not remove a
-    // directory that still belongs to the active transaction.
-    if let Ok(entries) = std::fs::read_dir("/tmp") {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if name_str.starts_with(".rustdeskupdate-root-")
-                || name_str.starts_with(".rustdeskdownload-")
-            {
-                let path = entry.path();
-                let Ok(metadata) = std::fs::symlink_metadata(&path) else {
-                    continue;
-                };
-                let mode = metadata.mode() & 0o7777;
-                let is_stale = metadata
-                    .modified()
-                    .ok()
-                    .and_then(|modified| std::time::SystemTime::now().duration_since(modified).ok())
-                    .is_some_and(|age| age >= RETRY_INTERVAL);
-                if metadata.file_type().is_dir() && metadata.uid() == 0 && mode == 0o700 && is_stale
-                {
-                    if let Err(err) = std::fs::remove_dir_all(&path) {
-                        log::warn!(
-                            "[root-update] Failed to remove stale temp dir {}: {}",
-                            path.display(),
-                            err
-                        );
-                    }
-                }
-            }
-        }
-    }
-    if let Err(e) = do_check_software_update() {
-        bail!("[root-update] Failed to check for software update: {}", e);
-    }
-    let update_url = crate::common::SOFTWARE_UPDATE_URL.lock().unwrap().clone();
-    if update_url.is_empty() {
-        log::info!("[root-update] No update available.");
-        return Ok(false);
-    }
-    let query = current_update_artifact_query(false);
-    let artifact = verified_update_artifact_from_release_page_url(&update_url, &query)?;
-    let dmg_url = artifact.url.as_str();
-    log::info!(
-        "[root-update] New version: {}, downloading from {}",
-        artifact.version,
-        dmg_url
-    );
-    // Validate URL against GitHub release allowlist before downloading as root
-    let Some(file_path_validated) = get_update_download_file_from_url(dmg_url) else {
-        bail!("[root-update] URL failed allowlist check: {}", dmg_url);
-    };
-    drop(file_path_validated);
-    // Use mktemp so a local user cannot pre-create a predictable path and
-    // permanently deny updates for a reused service PID.
-    let private_tmp_output = std::process::Command::new("/usr/bin/mktemp")
-        .args(["-d", "/tmp/.rustdeskdownload-XXXXXX"])
-        .output()?;
-    if !private_tmp_output.status.success() {
-        bail!(
-            "[root-update] Failed to create private download directory: {}",
-            String::from_utf8_lossy(&private_tmp_output.stderr).trim()
-        );
-    }
-    let private_tmp = String::from_utf8(private_tmp_output.stdout)
-        .map_err(|err| hbb_common::anyhow::anyhow!("[root-update] mktemp output error: {}", err))?
-        .trim()
-        .to_owned();
-    if private_tmp.is_empty() {
-        bail!("[root-update] mktemp returned an empty download directory");
-    }
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&private_tmp, std::fs::Permissions::from_mode(0o700))?;
-    }
-    let file_path = Path::new(&private_tmp).join(&artifact.file_name);
-    let tmp_path = file_path.to_string_lossy().to_string();
-    if let Err(err) =
-        ensure_verified_update_artifact(dmg_url, &file_path, artifact.size, &artifact.sha256)
-    {
-        if let Err(cleanup_err) = std::fs::remove_dir_all(&private_tmp) {
-            log::warn!(
-                "[root-update] Failed to remove temp dir {}: {}",
-                private_tmp,
-                cleanup_err
-            );
-        }
-        return Err(err);
-    }
-    log::info!("[root-update] Downloaded and verified at {}", tmp_path);
-    // Recheck active sessions before installing — download can take minutes
-    if !has_no_active_conns_ipc() {
-        if let Err(e) = std::fs::remove_dir_all(&private_tmp) {
-            log::warn!("[root-update] Failed to remove temp dir {}: {}", private_tmp, e);
-        }
-        bail!("[root-update] Active session started during download, deferring update.");
-    }
-    // Install silently as root
-    let result = crate::platform::update_from_dmg_as_root(&tmp_path, &artifact.version);
-    // Clean up download directory
-    if let Err(e) = std::fs::remove_dir_all(&private_tmp) {
-        log::warn!(
-            "[root-update] Failed to remove temp dir {}: {}",
-            private_tmp,
-            e
-        );
-    }
-    result.map(|_| true)
-}

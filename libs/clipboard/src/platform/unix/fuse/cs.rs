@@ -5,7 +5,6 @@
 //!
 //! There are different collection of characters forbidden in file names on different platforms:
 //! - windows: `\/:*?"<>|`
-//! - macos: `:/`
 //! - linux: `/`
 //!
 //! what makes it troublesome is windows also used '\' as path separator.
@@ -829,7 +828,6 @@ impl From<&InodeAttributes> for fuser::FileAttr {
             gid: unsafe { libc::getgid() },
             rdev: 0,
             blksize: BLOCK_SIZE,
-            // todo: support macos flags
             flags: 0,
         }
     }

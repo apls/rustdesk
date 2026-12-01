@@ -164,7 +164,7 @@ pub const OPTION_USE_RAW_TCP_FOR_API: &str = "use-raw-tcp-for-api";
 pub const OPTION_HIDE_POWERED_BY_ME: &str = "hide-powered-by-me";
 pub const OPTION_MAIN_WINDOW_ALWAYS_ON_TOP: &str = "main-window-always-on-top";
 
-// flutter local options
+// UI local options
 pub const OPTION_FLUTTER_REMOTE_MENUBAR_STATE: &str = "remoteMenubarState";
 pub const OPTION_FLUTTER_PEER_SORTING: &str = "peer-sorting";
 pub const OPTION_FLUTTER_PEER_TAB_INDEX: &str = "peer-tab-index";
@@ -181,14 +181,14 @@ pub const OPTION_PRINTER_INCOMING_JOB_ACTION: &str = "printer-incomming-job-acti
 pub const OPTION_PRINTER_ALLOW_AUTO_PRINT: &str = "allow-printer-auto-print";
 pub const OPTION_PRINTER_SELECTED_NAME: &str = "printer-selected-name";
 
-// android floating window options
+// floating window options
 pub const OPTION_DISABLE_FLOATING_WINDOW: &str = "disable-floating-window";
 pub const OPTION_FLOATING_WINDOW_SIZE: &str = "floating-window-size";
 pub const OPTION_FLOATING_WINDOW_UNTOUCHABLE: &str = "floating-window-untouchable";
 pub const OPTION_FLOATING_WINDOW_TRANSPARENCY: &str = "floating-window-transparency";
 pub const OPTION_FLOATING_WINDOW_SVG: &str = "floating-window-svg";
 
-// android keep screen on
+// keep screen on
 pub const OPTION_KEEP_SCREEN_ON: &str = "keep-screen-on";
 
 // Server-side: keep host system awake during incoming sessions (Security setting)

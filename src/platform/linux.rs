@@ -3124,7 +3124,7 @@ fn switch_service(stop: bool) -> String {
 
 pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
     if !has_cmd("systemctl") {
-        // Failed when installed + flutter run + started by `show_new_window`.
+        // Failed when installed and started by `show_new_window`.
         return false;
     }
     log::info!("Uninstalling service...");

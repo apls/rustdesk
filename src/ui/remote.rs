@@ -784,28 +784,7 @@ impl SciterSession {
                 _ => {}
             }
         } else {
-            if cfg!(target_os = "macos") {
-                match code {
-                    0x4C => key_event.set_control_key(ControlKey::NumpadEnter), // numpad enter
-                    0x69 => key_event.set_control_key(ControlKey::Snapshot),
-                    0x72 => key_event.set_control_key(ControlKey::Help),
-                    0x6E => key_event.set_control_key(ControlKey::Apps),
-                    0x47 => {
-                        key_event.set_control_key(if self.peer_platform() == "Mac OS" {
-                            ControlKey::Clear
-                        } else {
-                            ControlKey::NumLock
-                        });
-                    }
-                    0x51 => key_event.set_control_key(ControlKey::Equals),
-                    0x2F => key_event.set_chr('.' as _),
-                    0x32 => key_event.set_chr('`' as _),
-                    _ => {
-                        log::error!("Unknown key code {}", code);
-                        return None;
-                    }
-                }
-            } else if cfg!(windows) {
+            if cfg!(windows) {
                 match code {
                     0x2C => key_event.set_control_key(ControlKey::Snapshot),
                     0x91 => key_event.set_control_key(ControlKey::Scroll),

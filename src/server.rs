@@ -8,7 +8,6 @@ use std::{
 use bytes::Bytes;
 
 pub use connection::*;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use hbb_common::config::Config2;
 use hbb_common::tcp::{self, new_listener};
 use hbb_common::{
@@ -27,7 +26,6 @@ use hbb_common::{
 };
 use base::message_proto::*;
 use scrap::camera;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use service::ServiceTmpl;
 use service::{EmptyExtraFieldService, GenericService, Service, Subscriber};
 use video_service::VideoSource;
@@ -37,13 +35,8 @@ use crate::ipc::Data;
 pub mod audio_service;
 #[cfg(target_os = "windows")]
 pub mod terminal_helper;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod terminal_service;
-cfg_if::cfg_if! {
-if #[cfg(not(target_os = "ios"))] {
 mod clipboard_service;
-#[cfg(target_os = "android")]
-pub use clipboard_service::is_clipboard_service_ok;
 #[cfg(target_os = "linux")]
 pub(crate) mod wayland;
 #[cfg(all(target_os = "linux", feature = "drm"))]
@@ -54,21 +47,8 @@ pub mod uinput;
 pub mod rdp_input;
 #[cfg(target_os = "linux")]
 pub mod dbus;
-#[cfg(not(target_os = "android"))]
 pub mod input_service;
-} else {
-mod clipboard_service {
-pub const NAME: &'static str = "";
-}
-}
-}
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub mod input_service {
-    pub const NAME_CURSOR: &'static str = "";
-    pub const NAME_POS: &'static str = "";
-    pub const NAME_WINDOW_FOCUS: &'static str = "";
-}
 
 mod connection;
 mod login_failure_check;
@@ -80,8 +60,6 @@ mod service;
 mod video_qos;
 pub mod video_service;
 
-#[cfg(all(target_os = "windows", feature = "flutter"))]
-pub mod printer_service;
 
 pub type Childs = Arc<Mutex<Vec<std::process::Child>>>;
 type ConnMap = HashMap<i32, ConnInner>;
@@ -92,9 +70,9 @@ pub struct ConnectionMeta {
     pub controlled_context: Option<ControlledContext>,
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 const CONFIG_SYNC_INTERVAL_SECS: f32 = 0.3;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 // 3s is enough for at least one initial sync attempt:
 // 0.3s backoff + up to 1s connect timeout + up to 1s response timeout.
 const CONFIG_SYNC_INITIAL_WAIT_SECS: u64 = 3;
@@ -136,7 +114,6 @@ pub fn new() -> ServerPtr {
         id_count: hbb_common::rand::random::<i32>() % 1000 + 1000, // ensure positive
     };
     server.add_service(Box::new(audio_service::new()));
-    #[cfg(not(target_os = "ios"))]
     {
         server.add_service(Box::new(display_service::new()));
         server.add_service(Box::new(clipboard_service::new(
@@ -147,7 +124,6 @@ pub fn new() -> ServerPtr {
             clipboard_service::FILE_NAME.to_owned(),
         )));
     }
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         if !display_service::capture_cursor_embedded() {
             server.add_service(Box::new(input_service::new_cursor()));
@@ -159,20 +135,6 @@ pub fn new() -> ServerPtr {
             }
             #[cfg(not(target_os = "linux"))]
             server.add_service(Box::new(input_service::new_window_focus()));
-        }
-    }
-    #[cfg(all(target_os = "windows", feature = "flutter"))]
-    {
-        match printer_service::init(&crate::get_app_name()) {
-            Ok(()) => {
-                log::info!("printer service initialized");
-                server.add_service(Box::new(printer_service::new(
-                    printer_service::NAME.to_owned(),
-                )));
-            }
-            Err(e) => {
-                log::error!("printer service init failed: {}", e);
-            }
         }
     }
     // Terminal service is created per connection, not globally
@@ -235,18 +197,6 @@ pub async fn create_tcp_connection(
         }
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        use std::process::Command;
-        if let Ok(task) = Command::new("/usr/bin/caffeinate")
-            .arg("-u")
-            .arg("-t 5")
-            .spawn()
-        {
-            super::CHILD_PROCESS.lock().unwrap().push(task);
-        }
-        log::info!("wake up macos");
-    }
     Connection::start(
         addr,
         stream,
@@ -483,8 +433,6 @@ impl Server {
                 s.on_subscribe(conn.clone());
             }
         }
-        #[cfg(target_os = "macos")]
-        self.update_enable_retina();
         self.connections.insert(conn.id(), conn);
     }
 
@@ -493,8 +441,6 @@ impl Server {
             s.on_unsubscribe(conn.id());
         }
         self.connections.remove(&conn.id());
-        #[cfg(target_os = "macos")]
-        self.update_enable_retina();
     }
 
     pub fn close_connections(&mut self) {
@@ -527,8 +473,6 @@ impl Server {
             } else {
                 s.on_unsubscribe(conn.id());
             }
-            #[cfg(target_os = "macos")]
-            self.update_enable_retina();
         }
     }
 
@@ -599,16 +543,6 @@ impl Server {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    fn update_enable_retina(&self) {
-        let mut video_service_count = 0;
-        for (name, service) in self.services.iter() {
-            if Self::is_video_service_name(&name) && service.ok() {
-                video_service_count += 1;
-            }
-        }
-        *scrap::quartz::ENABLE_RETINA.lock().unwrap() = video_service_count < 2;
-    }
 }
 
 impl Drop for Server {
@@ -645,12 +579,6 @@ pub fn check_zombie() {
 /// * `is_server` - Whether the current client is definitely the server.
 /// If true, the server will be started.
 /// Otherwise, client will check if there's already a server and start one if not.
-#[cfg(any(target_os = "android", target_os = "ios"))]
-#[tokio::main]
-pub async fn start_server(_is_server: bool) {
-    allow_err!(crate::trusted_devices::initialize());
-    crate::RendezvousMediator::start_all().await;
-}
 
 /// Start the host server that allows the remote peer to control the current machine.
 ///
@@ -660,7 +588,6 @@ pub async fn start_server(_is_server: bool) {
 /// If true, the server will be started.
 /// Otherwise, client will check if there's already a server and start one if not.
 /// * `no_server` - If `is_server` is false, whether to start a server if not found.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tokio::main]
 pub async fn start_server(is_server: bool, no_server: bool) {
     use std::sync::Once;
@@ -730,7 +657,7 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         if input_service::wayland_use_uinput() {
             allow_err!(input_service::setup_uinput(0, 1920, 0, 1080).await);
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(target_os = "linux")]
         wait_initial_config_sync().await;
         allow_err!(crate::trusted_devices::initialize());
         #[cfg(target_os = "windows")]
@@ -792,48 +719,8 @@ async fn start_gui_ipc() -> ResultType<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-#[tokio::main(flavor = "current_thread")]
-pub async fn start_ipc_url_server() {
-    log::debug!("Start an ipc server for listening to url schemes");
-    match crate::ipc::new_listener("_url").await {
-        Ok(mut incoming) => {
-            while let Some(Ok(conn)) = incoming.next().await {
-                let mut conn = crate::ipc::Connection::new(conn);
-                match conn.next_timeout(1000).await {
-                    Ok(Some(data)) => match data {
-                        #[cfg(feature = "flutter")]
-                        Data::UrlLink(url) => {
-                            let mut m = HashMap::new();
-                            m.insert("name", "on_url_scheme_received");
-                            m.insert("url", url.as_str());
-                            let event = serde_json::to_string(&m).unwrap_or("".to_owned());
-                            match crate::flutter::push_global_event(
-                                crate::flutter::APP_TYPE_MAIN,
-                                event,
-                            ) {
-                                None => log::warn!("No main window app found!"),
-                                Some(..) => {}
-                            }
-                        }
-                        _ => {
-                            log::warn!("An unexpected data was sent to the ipc url server.")
-                        }
-                    },
-                    Err(err) => {
-                        log::error!("{}", err);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Err(err) => {
-            log::error!("{}", err);
-        }
-    }
-}
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 async fn wait_initial_config_sync() {
     if crate::platform::is_root() {
         return;
@@ -865,7 +752,7 @@ async fn wait_initial_config_sync() {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 async fn sync_and_watch_config_dir(sync_done_tx: Option<tokio::sync::oneshot::Sender<()>>) {
     let mut cfg0 = (Config::get(), Config2::get());
     let mut synced = false;
@@ -885,8 +772,6 @@ async fn sync_and_watch_config_dir(sync_done_tx: Option<tokio::sync::oneshot::Se
                                 Data::SyncConfig(Some(configs)) => {
                                     let (config, config2) = *configs;
                                     let _chk = crate::ipc::CheckIfRestart::new();
-                                    #[cfg(target_os = "macos")]
-                                    let _chk_pk = crate::CheckIfResendPk::new();
                                     if !config.is_empty() {
                                         let result =
                                             crate::trusted_devices::config::update(move || {
@@ -908,13 +793,6 @@ async fn sync_and_watch_config_dir(sync_done_tx: Option<tokio::sync::oneshot::Se
                                         }
                                         log::info!("sync config from root");
                                     } else {
-                                        // only on macos, because this issue was only reproduced on macos
-                                        #[cfg(target_os = "macos")]
-                                        {
-                                            // root config is empty, mark for sync in watch loop
-                                            // to prevent root from generating a new config on login screen
-                                            is_root_config_empty = true;
-                                        }
                                     }
                                     synced = true;
                                     // Notify startup waiter once initial sync phase finishes successfully.
@@ -991,7 +869,7 @@ pub async fn stop_main_window_process() {
     // this may also kill another --server process,
     // but --server usually can be auto restarted by --service, so it is ok
     if let Ok(mut conn) = crate::ipc::connect(IPC_TIMEOUT_MS, "").await {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         if unsafe { hbb_common::libc::geteuid() } != 0 && crate::platform::is_installed() {
             allow_err!(
                 conn.send_takeover_close(IPC_TIMEOUT_MS).await,

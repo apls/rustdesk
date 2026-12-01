@@ -1,6 +1,4 @@
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::clipboard::{clipboard_listener, update_clipboard, ClipboardSide};
-#[cfg(not(any(target_os = "ios")))]
 use crate::{audio_service, clipboard::CLIPBOARD_INTERVAL, ConnInner, CLIENT_SERVER};
 use crate::{
     client::{
@@ -35,13 +33,9 @@ use base::{
     },
     message_proto::{permission_info::Permission, *},
 };
-#[cfg(any(
-    target_os = "windows",
-    all(target_os = "macos", feature = "unix-file-copy-paste")
-))]
+#[cfg(windows)]
 use clipboard::ContextSend;
 use crossbeam_queue::ArrayQueue;
-#[cfg(not(target_os = "ios"))]
 use hbb_common::tokio::sync::mpsc::error::TryRecvError;
 use hbb_common::{
     allow_err,
@@ -88,7 +82,6 @@ pub struct Remote<T: InvokeUiSession> {
     is_connected: bool,
     // Whether the scheduled initial snapshot may still be sent.
     // The connection loop clears this when handling its result or a live clipboard update.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     initial_clipboard_pending: bool,
     first_frame: bool,
     #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
@@ -140,7 +133,6 @@ impl<T: InvokeUiSession> Remote<T> {
             timer: crate::rustdesk_interval(time::interval(SEC30)),
             last_update_jobs_status: (Instant::now(), Default::default()),
             is_connected: false,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             initial_clipboard_pending: false,
             first_frame: false,
             #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
@@ -173,10 +165,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     f: Box::new(|| {
                         // No need to call `enable(false)` for sciter version, because each client of sciter version is a new process.
                         // It's better to check if the peers are windows(support file copy&paste), but it's not necessary.
-                        #[cfg(feature = "flutter")]
-                        if !crate::flutter::sessions::has_sessions_running(ConnType::DEFAULT_CONN) {
-                            ContextSend::enable(false);
-                        };
+;
                     }),
                 })
             } else {
@@ -236,7 +225,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     stream_type
                 };
                 self.handler
-                    .set_connection_type(is_secured, direct, stream_type); // flutter -> connection_ready
+                    .set_connection_type(is_secured, direct, stream_type);
                 if !is_secured
                     && !crate::common::is_direct_ip_access(&self.handler.get_id())
                     && !client::confirm_insecure_connection(&self.handler, &mut self.receiver).await
@@ -377,12 +366,6 @@ impl<T: InvokeUiSession> Remote<T> {
                                     .map_or(false, |silent| silent >= KCP_PEER_SILENCE_LIMIT);
                             if peer_gone {
                                 log::info!("Peer stopped answering, reconnecting");
-                                #[cfg(feature = "flutter")]
-                                self.handler.msgbox("restarting-show", "Connecting...", "Connection in progress. Please wait.", "");
-                                // Sciter knows no `restarting-show` and would show a dialog that
-                                // waits for a click, where the timeout this arrives ahead of is
-                                // retryable and reconnects on its own. Keep that message for it.
-                                #[cfg(not(feature = "flutter"))]
                                 self.handler.msgbox("error", "Connection Error", "Timeout", "");
                                 break;
                             }
@@ -448,19 +431,6 @@ impl<T: InvokeUiSession> Remote<T> {
             }
         }
         self.handle_disconnected(round);
-        #[cfg(target_os = "android")]
-        for job in &mut self.write_jobs {
-            if let Err(error) = job.cancel_document().await {
-                const CLEANUP_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
-                hbb_common::throttled_log!(
-                    CLEANUP_ERROR_LOG_INTERVAL,
-                    warn,
-                    "Failed to clean up document transfer {} on disconnect: {}",
-                    job.id(),
-                    error
-                );
-            }
-        }
     }
 
     fn handle_disconnected(&self, round: u32) {
@@ -472,13 +442,8 @@ impl<T: InvokeUiSession> Remote<T> {
             .unwrap()
             .set_disconnected(round);
 
-        #[cfg(not(target_os = "ios"))]
         if self.handler.is_default() && _set_disconnected_ok {
             // Other sessions may keep the listener running after this one disconnects.
-            #[cfg(feature = "flutter")]
-            crate::flutter::update_text_clipboard_required();
-            #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
-            crate::flutter::update_file_clipboard_required();
             Client::try_stop_clipboard();
         }
 
@@ -534,7 +499,6 @@ impl<T: InvokeUiSession> Remote<T> {
                             // to-do: Show msgbox with "Don't show again" option
                         };
                         log::debug!("Send system clipboard message to remote");
-                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         if matches!(&clip, clipboard::ClipboardFile::FormatList { .. }) {
                             self.initial_clipboard_pending = false;
                         }
@@ -592,7 +556,6 @@ impl<T: InvokeUiSession> Remote<T> {
             return None;
         }
         // iOS does not have this server.
-        #[cfg(not(any(target_os = "ios")))]
         {
             // NOTE:
             // The client server and --server both use the same sound input device.
@@ -660,10 +623,6 @@ impl<T: InvokeUiSession> Remote<T> {
             });
             return Some(tx);
         }
-        #[cfg(target_os = "ios")]
-        {
-            None
-        }
     }
 
     async fn send_close_reason(&mut self, peer: &mut Stream, reason: &str) {
@@ -678,7 +637,6 @@ impl<T: InvokeUiSession> Remote<T> {
         self.sent_close_reason = true;
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn start_initial_clipboard_sync(&mut self) {
         let peer_info = {
             let lc = self.handler.lc.read().unwrap();
@@ -772,11 +730,10 @@ impl<T: InvokeUiSession> Remote<T> {
                     )
                     .await;
             }
-            #[cfg(all(target_os = "windows", not(feature = "flutter")))]
+            #[cfg(windows)]
             Data::ToggleClipboardFile => {
                 self.check_clipboard_file_context();
             }
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Data::InitialClipboard(generation, msg) => {
                 // A live update supersedes any initial snapshot still being prepared.
                 if !self.initial_clipboard_pending {
@@ -802,26 +759,14 @@ impl<T: InvokeUiSession> Remote<T> {
                 // The Flutter clipboard broadcast is process-wide, so a clipboard can reach this
                 // round's queue before the round has logged in; it is dropped here, on the round
                 // itself.
-                #[cfg(feature = "flutter")]
-                if !self.is_connected
-                    && matches!(
-                        msg.union.as_ref(),
-                        Some(message::Union::Clipboard(_))
-                            | Some(message::Union::MultiClipboards(_))
-                    )
-                {
-                    return true;
-                }
                 match &msg.union {
                     Some(message::Union::Cliprdr(_)) if !self.is_connected => {
                         log::debug!("Discarding outgoing file clipboard message before login");
                         return true;
                     }
-                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(message::Union::Clipboard(_)) | Some(message::Union::MultiClipboards(_)) => {
                         self.initial_clipboard_pending = false;
                     }
-                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     Some(message::Union::Cliprdr(clip))
                         if matches!(clip.union.as_ref(), Some(cliprdr::Union::FormatList(_))) =>
                     {
@@ -884,32 +829,6 @@ impl<T: InvokeUiSession> Remote<T> {
                             .await
                     );
                 } else {
-                    #[cfg(target_os = "android")]
-                    let result = {
-                        let source = fs::DataSource::FilePath(PathBuf::from(&path));
-                        let destination = to.clone();
-                        let read = move || {
-                            fs::TransferJob::new_read(
-                                id,
-                                r#type,
-                                destination,
-                                source,
-                                file_num,
-                                include_hidden,
-                                is_remote,
-                                od,
-                            )
-                        };
-                        if fs::android::is_path(path.as_ref()) {
-                            tokio::task::spawn_blocking(read)
-                                .await
-                                .map_err(hbb_common::anyhow::Error::from)
-                                .and_then(|result| result)
-                        } else {
-                            read()
-                        }
-                    };
-                    #[cfg(not(target_os = "android"))]
                     let result = fs::TransferJob::new_read(
                         id,
                         r#type,
@@ -981,32 +900,6 @@ impl<T: InvokeUiSession> Remote<T> {
                     job.is_last_job = true;
                     self.write_jobs.push(job);
                 } else {
-                    #[cfg(target_os = "android")]
-                    let result = {
-                        let source = fs::DataSource::FilePath(PathBuf::from(&path));
-                        let destination = to.clone();
-                        let read = move || {
-                            fs::TransferJob::new_read(
-                                id,
-                                r#type,
-                                destination,
-                                source,
-                                file_num,
-                                include_hidden,
-                                is_remote,
-                                od,
-                            )
-                        };
-                        if fs::android::is_path(path.as_ref()) {
-                            tokio::task::spawn_blocking(read)
-                                .await
-                                .map_err(hbb_common::anyhow::Error::from)
-                                .and_then(|result| result)
-                        } else {
-                            read()
-                        }
-                    };
-                    #[cfg(not(target_os = "android"))]
                     let result = fs::TransferJob::new_read(
                         id,
                         r#type,
@@ -1169,19 +1062,6 @@ impl<T: InvokeUiSession> Remote<T> {
                     self.remove_jobs
                         .insert(id, RemoveJob::new(Vec::new(), path, sep, is_remote));
                 } else {
-                    #[cfg(target_os = "android")]
-                    let result = if fs::android::is_path(path.as_ref()) {
-                        let path = path.clone();
-                        tokio::task::spawn_blocking(move || {
-                            fs::get_recursive_files(&path, include_hidden)
-                        })
-                        .await
-                        .map_err(hbb_common::anyhow::Error::from)
-                        .and_then(|result| result)
-                    } else {
-                        fs::get_recursive_files(&path, include_hidden)
-                    };
-                    #[cfg(not(target_os = "android"))]
                     let result = fs::get_recursive_files(&path, include_hidden);
                     match result {
                         Ok(entries) => {
@@ -1229,16 +1109,6 @@ impl<T: InvokeUiSession> Remote<T> {
                     msg_out.set_file_action(file_action);
                     allow_err!(peer.send(&msg_out).await);
                 } else {
-                    #[cfg(target_os = "android")]
-                    let result = if fs::android::is_path(path.as_ref()) {
-                        tokio::task::spawn_blocking(move || fs::remove_file(&path))
-                            .await
-                            .map_err(hbb_common::anyhow::Error::from)
-                            .and_then(|result| result)
-                    } else {
-                        fs::remove_file(&path)
-                    };
-                    #[cfg(not(target_os = "android"))]
                     let result = fs::remove_file(&path);
                     match result {
                         Err(err) => {
@@ -1262,16 +1132,6 @@ impl<T: InvokeUiSession> Remote<T> {
                     msg_out.set_file_action(file_action);
                     allow_err!(peer.send(&msg_out).await);
                 } else {
-                    #[cfg(target_os = "android")]
-                    let result = if fs::android::is_path(path.as_ref()) {
-                        tokio::task::spawn_blocking(move || fs::create_dir(&path))
-                            .await
-                            .map_err(hbb_common::anyhow::Error::from)
-                            .and_then(|result| result)
-                    } else {
-                        fs::create_dir(&path)
-                    };
-                    #[cfg(not(target_os = "android"))]
                     let result = fs::create_dir(&path);
                     match result {
                         Err(err) => {
@@ -1296,18 +1156,6 @@ impl<T: InvokeUiSession> Remote<T> {
                     msg_out.set_file_action(file_action);
                     allow_err!(peer.send(&msg_out).await);
                 } else {
-                    #[cfg(target_os = "android")]
-                    let err = if fs::android::is_path(path.as_ref()) {
-                        tokio::task::spawn_blocking(move || fs::rename_file(&path, &new_name))
-                            .await
-                            .map_err(hbb_common::anyhow::Error::from)
-                            .and_then(|result| result)
-                    } else {
-                        fs::rename_file(&path, &new_name)
-                    }
-                    .err()
-                    .map(|e| e.to_string());
-                    #[cfg(not(target_os = "android"))]
                     let err = fs::rename_file(&path, &new_name)
                         .err()
                         .map(|e| e.to_string());
@@ -1442,12 +1290,6 @@ impl<T: InvokeUiSession> Remote<T> {
         msg_out.set_file_action(file_action);
         allow_err!(peer.send(&msg_out).await);
         if let Some(job) = fs::remove_job(id, &mut self.write_jobs) {
-            #[cfg(target_os = "android")]
-            let mut job = job;
-            #[cfg(target_os = "android")]
-            if let Err(error) = job.cancel_document().await {
-                self.handle_job_status(id, job.file_num(), Some(error.to_string()));
-            }
             job.remove_download_file();
         }
         let _ = fs::remove_job(id, &mut self.read_jobs);
@@ -1770,22 +1612,12 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         self.handler.handle_peer_info(pi);
-                        #[cfg(all(target_os = "windows", not(feature = "flutter")))]
+                        #[cfg(windows)]
                         self.check_clipboard_file_context();
                         if self.handler.is_default() {
                             // Startup notifications must see the current sessions' clipboard requirements.
-                            #[cfg(feature = "flutter")]
-                            #[cfg(not(target_os = "ios"))]
-                            crate::flutter::update_text_clipboard_required();
 
-                            #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
-                            crate::flutter::update_file_clipboard_required();
 
-                            #[cfg(feature = "flutter")]
-                            #[cfg(not(target_os = "ios"))]
-                            let rx = Client::try_start_clipboard(None);
-                            #[cfg(not(feature = "flutter"))]
-                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
                             let rx = Client::try_start_clipboard(Some(
                                 crate::client::ClientClipboardContext {
                                     cfg: self.handler.get_permission_config(),
@@ -1797,7 +1629,6 @@ impl<T: InvokeUiSession> Remote<T> {
                                 },
                             ));
                             // To make sure current text clipboard data is updated.
-                            #[cfg(not(target_os = "ios"))]
                             if let Some(mut rx) = rx {
                                 timeout(CLIPBOARD_INTERVAL, rx.recv()).await.ok();
                             }
@@ -1805,7 +1636,6 @@ impl<T: InvokeUiSession> Remote<T> {
                             // `is_connected`` becomes true after the first PeerInfo.
                             // Reconnects create a new Remote. Refreshes after a generation change
                             // use a separate entry point and are not blocked by this guard.
-                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
                             if !self.is_connected
                                 && self.handler.is_text_clipboard_required()
                                 && self.handler.lc.read().unwrap().sync_init_clipboard.v
@@ -1833,12 +1663,8 @@ impl<T: InvokeUiSession> Remote<T> {
                 }
                 Some(message::Union::CursorData(cd)) => {
                     let id = cd.id;
-                    #[cfg(feature = "flutter")]
-                    let compressed = cd.colors.clone();
                     match decode_cursor_data(cd) {
                         Ok(cd) => {
-                            #[cfg(feature = "flutter")]
-                            self.keep_cursor_shape(cursor_shape(id, &cd, &compressed));
                             self.handler.set_cursor_data(cd)
                         }
                         Err(err) => {
@@ -1861,36 +1687,10 @@ impl<T: InvokeUiSession> Remote<T> {
                         !lc.disable_clipboard.v && !lc.view_only.v
                     };
                     if clipboard_allowed {
-                        #[cfg(all(
-                            feature = "flutter",
-                            not(any(target_os = "android", target_os = "ios"))
-                        ))]
-                        if self.handler.is_text_clipboard_required()
-                            && crate::clipboard::is_sync_clipboard_between_sessions_enabled()
-                        {
-                            let mut msg = Message::new();
-                            msg.set_clipboard(cb.clone());
-                            let session_id = self.handler.lc.read().unwrap().session_id;
-                            crate::flutter::send_clipboard_msg_to_other_sessions(msg, session_id);
-                        }
-                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         {
                             self.initial_clipboard_pending = false;
                             update_clipboard(vec![cb], ClipboardSide::Client);
                         }
-                        #[cfg(target_os = "ios")]
-                        {
-                            let content = if cb.compress {
-                                hbb_common::compress::decompress(&cb.content)
-                            } else {
-                                cb.content.into()
-                            };
-                            if let Ok(content) = String::from_utf8(content) {
-                                self.handler.clipboard(content);
-                            }
-                        }
-                        #[cfg(target_os = "android")]
-                        crate::clipboard::handle_msg_clipboard(cb);
                     }
                 }
                 Some(message::Union::MultiClipboards(_mcb)) => {
@@ -1899,42 +1699,10 @@ impl<T: InvokeUiSession> Remote<T> {
                         !lc.disable_clipboard.v && !lc.view_only.v
                     };
                     if clipboard_allowed {
-                        #[cfg(all(
-                            feature = "flutter",
-                            not(any(target_os = "android", target_os = "ios"))
-                        ))]
-                        if self.handler.is_text_clipboard_required()
-                            && crate::clipboard::is_sync_clipboard_between_sessions_enabled()
-                        {
-                            let mut msg = Message::new();
-                            msg.set_multi_clipboards(_mcb.clone());
-                            let session_id = self.handler.lc.read().unwrap().session_id;
-                            crate::flutter::send_clipboard_msg_to_other_sessions(msg, session_id);
-                        }
-                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         {
                             self.initial_clipboard_pending = false;
                             update_clipboard(_mcb.clipboards, ClipboardSide::Client);
                         }
-                        #[cfg(target_os = "ios")]
-                        {
-                            if let Some(cb) = _mcb
-                                .clipboards
-                                .iter()
-                                .find(|c| c.format.enum_value() == Ok(ClipboardFormat::Text))
-                            {
-                                let content = if cb.compress {
-                                    hbb_common::compress::decompress(&cb.content)
-                                } else {
-                                    cb.content.to_vec()
-                                };
-                                if let Ok(content) = String::from_utf8(content) {
-                                    self.handler.clipboard(content);
-                                }
-                            }
-                        }
-                        #[cfg(target_os = "android")]
-                        crate::clipboard::handle_msg_multi_clipboards(_mcb);
                     }
                 }
                 #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
@@ -2061,23 +1829,6 @@ impl<T: InvokeUiSession> Remote<T> {
                                                 crate::is_support_file_transfer_resume_num(
                                                     peer_ver,
                                                 );
-                                            #[cfg(target_os = "android")]
-                                            let digest_result = if job.is_document() {
-                                                let path = write_path.clone();
-                                                let digest = digest.clone();
-                                                let resume = is_support_resume && job.is_resume;
-                                                tokio::task::spawn_blocking(move || {
-                                                    fs::is_write_need_confirmation(
-                                                        resume, &path, &digest,
-                                                    )
-                                                })
-                                                .await
-                                                .map_err(hbb_common::anyhow::Error::from)
-                                                .and_then(|result| result)
-                                            } else {
-                                                job.download_digest(is_support_resume, &digest)
-                                            };
-                                            #[cfg(not(target_os = "android"))]
                                             let digest_result =
                                                 job.download_digest(is_support_resume, &digest);
                                             match digest_result {
@@ -2177,17 +1928,11 @@ impl<T: InvokeUiSession> Remote<T> {
                             let mut job_type = fs::JobType::Generic;
                             let mut printer_data = None;
                             if let Some(job) = fs::remove_job(d.id, &mut self.write_jobs) {
-                                #[cfg(target_os = "android")]
-                                let mut job = job;
                                 err = job
                                     .finish_download()
                                     .err()
                                     .map(|err| err.to_string())
                                     .or_else(|| job.job_error());
-                                #[cfg(target_os = "android")]
-                                if let Err(error) = job.finish_document().await {
-                                    err = Some(error.to_string());
-                                }
                                 job_type = job.r#type;
                                 printer_data = match job.get_buf_data().await {
                                     Ok(d) => d,
@@ -2235,20 +1980,6 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                         }
                         Some(file_response::Union::Error(e)) => {
-                            #[cfg(target_os = "android")]
-                            if let Some(job) = fs::get_job(e.id, &mut self.write_jobs) {
-                                if let Err(error) = job.cancel_document().await {
-                                    const CLEANUP_ERROR_LOG_INTERVAL: Duration =
-                                        Duration::from_secs(60);
-                                    hbb_common::throttled_log!(
-                                        CLEANUP_ERROR_LOG_INTERVAL,
-                                        warn,
-                                        "Failed to clean up document transfer {}: {}",
-                                        e.id,
-                                        error
-                                    );
-                                }
-                            }
                             let job_type = fs::remove_job(e.id, &mut self.write_jobs)
                                 .or_else(|| fs::remove_job(e.id, &mut self.read_jobs))
                                 .map(|j| j.r#type)
@@ -2278,18 +2009,10 @@ impl<T: InvokeUiSession> Remote<T> {
                         match p.permission.enum_value() {
                             Ok(Permission::Keyboard) => {
                                 *self.handler.server_keyboard_enabled.write().unwrap() = p.enabled;
-                                #[cfg(feature = "flutter")]
-                                #[cfg(not(target_os = "ios"))]
-                                crate::flutter::update_text_clipboard_required();
-                                #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
-                                crate::flutter::update_file_clipboard_required();
                                 self.handler.set_permission("keyboard", p.enabled);
                             }
                             Ok(Permission::Clipboard) => {
                                 *self.handler.server_clipboard_enabled.write().unwrap() = p.enabled;
-                                #[cfg(feature = "flutter")]
-                                #[cfg(not(target_os = "ios"))]
-                                crate::flutter::update_text_clipboard_required();
                                 self.handler.set_permission("clipboard", p.enabled);
                             }
                             Ok(Permission::Audio) => {
@@ -2301,8 +2024,6 @@ impl<T: InvokeUiSession> Remote<T> {
                                 if !p.enabled && self.handler.is_file_transfer() {
                                     return true;
                                 }
-                                #[cfg(all(feature = "flutter", feature = "unix-file-copy-paste"))]
-                                crate::flutter::update_file_clipboard_required();
                                 self.handler.set_permission("file", p.enabled);
                                 #[cfg(feature = "unix-file-copy-paste")]
                                 if !p.enabled {
@@ -2365,22 +2086,6 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     Some(misc::Union::Uac(uac)) => {
                         let keyboard = self.handler.server_keyboard_enabled.read().unwrap().clone();
-                        #[cfg(feature = "flutter")]
-                        {
-                            if uac && keyboard {
-                                self.handler.msgbox(
-                                    "on-uac",
-                                    "Prompt",
-                                    "Please wait for confirmation of UAC...",
-                                    "",
-                                );
-                            } else {
-                                self.handler.cancel_msgbox("on-uac");
-                                self.handler.cancel_msgbox("wait-uac");
-                                self.handler.cancel_msgbox("elevation-error");
-                            }
-                        }
-                        #[cfg(not(feature = "flutter"))]
                         {
                             let msgtype = "custom-uac-nocancel";
                             let title = "Prompt";
@@ -2398,22 +2103,6 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     Some(misc::Union::ForegroundWindowElevated(elevated)) => {
                         let keyboard = self.handler.server_keyboard_enabled.read().unwrap().clone();
-                        #[cfg(feature = "flutter")]
-                        {
-                            if elevated && keyboard {
-                                self.handler.msgbox(
-                                    "on-foreground-elevated",
-                                    "Prompt",
-                                    "elevated_foreground_window_tip",
-                                    "",
-                                );
-                            } else {
-                                self.handler.cancel_msgbox("on-foreground-elevated");
-                                self.handler.cancel_msgbox("wait-uac");
-                                self.handler.cancel_msgbox("elevation-error");
-                            }
-                        }
-                        #[cfg(not(feature = "flutter"))]
                         {
                             let msgtype = "custom-elevated-foreground-nocancel";
                             let title = "Prompt";
@@ -2449,24 +2138,6 @@ impl<T: InvokeUiSession> Remote<T> {
                             );
                         }
                     }
-                    #[cfg(feature = "flutter")]
-                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                    Some(misc::Union::SwitchBack(_)) => {
-                        let allow_switch_back = self
-                            .handler
-                            .lc
-                            .write()
-                            .unwrap()
-                            .consume_switch_back_permission();
-                        if allow_switch_back {
-                            self.handler.switch_back(&self.handler.get_id());
-                        } else {
-                            log::warn!(
-                                "Ignored unsolicited SwitchBack from {}",
-                                self.handler.get_id()
-                            );
-                        }
-                    }
                     Some(misc::Union::SupportedEncoding(e)) => {
                         log::info!("update supported encoding:{:?}", e);
                         self.handler.lc.write().unwrap().supported_encoding = e;
@@ -2490,20 +2161,11 @@ impl<T: InvokeUiSession> Remote<T> {
                     Some(file_action::Union::Send(_s)) => match _s.file_type.enum_value() {
                         #[cfg(target_os = "windows")]
                         Ok(file_transfer_send_request::FileType::Printer) => {
-                            #[cfg(feature = "flutter")]
-                            let action =
-                                LocalConfig::get_option(keys::OPTION_PRINTER_INCOMING_JOB_ACTION);
-                            #[cfg(not(feature = "flutter"))]
                             let action = "";
                             if action == "dismiss" {
                                 // Just ignore the incoming print job.
                             } else {
                                 let id = fs::get_next_job_id();
-                                #[cfg(feature = "flutter")]
-                                let allow_auto_print = LocalConfig::get_bool_option(
-                                    keys::OPTION_PRINTER_ALLOW_AUTO_PRINT,
-                                );
-                                #[cfg(not(feature = "flutter"))]
                                 let allow_auto_print = false;
                                 if allow_auto_print {
                                     let printer_name = if action == "" {
@@ -2792,7 +2454,7 @@ impl<T: InvokeUiSession> Remote<T> {
         true
     }
 
-    #[cfg(all(target_os = "windows", not(feature = "flutter")))]
+    #[cfg(windows)]
     fn check_clipboard_file_context(&self) {
         let enabled = *self.handler.server_file_transfer_enabled.read().unwrap()
             && self.handler.lc.read().unwrap().enable_file_copy_paste.v;
@@ -2806,14 +2468,6 @@ impl<T: InvokeUiSession> Remote<T> {
             return;
         }
         log::debug!("handling cliprdr msg from server peer");
-        #[cfg(feature = "flutter")]
-        if let Some(base::message_proto::cliprdr::Union::FormatList(_)) = &clip.union {
-            if self.client_conn_id
-                != clipboard::get_client_conn_id(&crate::flutter::get_cur_peer_id()).unwrap_or(0)
-            {
-                return;
-            }
-        }
 
         let Some(clip) = crate::clipboard_file::msg_2_clip(clip) else {
             log::warn!("failed to decode cliprdr msg from server peer");
@@ -2827,10 +2481,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 "Process clipboard message from server peer, stop: {}, is_stopping_allowed: {}, file_transfer_enabled: {}",
                 stop, is_stopping_allowed, file_transfer_enabled);
         if !stop {
-            #[cfg(any(
-                target_os = "windows",
-                all(target_os = "macos", feature = "unix-file-copy-paste")
-            ))]
+            #[cfg(windows)]
             if let Err(e) = ContextSend::make_sure_enabled() {
                 log::error!("failed to restart clipboard context: {}", e);
             };
@@ -2847,30 +2498,12 @@ impl<T: InvokeUiSession> Remote<T> {
             }
             #[cfg(feature = "unix-file-copy-paste")]
             if crate::is_support_file_copy_paste_num(self.handler.lc.read().unwrap().version) {
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 if matches!(&clip, clipboard::ClipboardFile::FormatList { .. }) {
                     self.initial_clipboard_pending = false;
                 }
                 let mut out_msgs = vec![];
 
-                #[cfg(target_os = "macos")]
-                if clipboard::platform::unix::macos::should_handle_msg(&clip) {
-                    if let Err(e) = ContextSend::proc(|context| -> ResultType<()> {
-                        context
-                            .server_clip_file(self.client_conn_id, clip)
-                            .map_err(|e| e.into())
-                    }) {
-                        log::error!("failed to handle cliprdr msg: {}", e);
-                    }
-                } else {
-                    out_msgs = unix_file_clip::serve_clip_messages(
-                        ClipboardSide::Client,
-                        clip,
-                        self.client_conn_id,
-                    );
-                }
 
-                #[cfg(not(target_os = "macos"))]
                 {
                     out_msgs = unix_file_clip::serve_clip_messages(
                         ClipboardSide::Client,
@@ -2917,8 +2550,6 @@ impl<T: InvokeUiSession> Remote<T> {
                 if pixelbuffer {
                     handler.on_rgba(display, data);
                 } else {
-                    #[cfg(all(feature = "vram", feature = "flutter"))]
-                    handler.on_texture(display, _texture);
                 }
             },
         );
@@ -2957,14 +2588,6 @@ impl<T: InvokeUiSession> Remote<T> {
     }
 
     /// A shape that decoded, for the UI to ask for again; see `Session::cursor_shapes`.
-    #[cfg(feature = "flutter")]
-    fn keep_cursor_shape(&self, shape: CursorData) {
-        self.handler
-            .cursor_shapes
-            .write()
-            .unwrap()
-            .insert(shape.id, shape);
-    }
 
     fn dedupes_cursors(&self) -> bool {
         !crate::is_peer_naming_cursors_by_content(self.handler.lc.read().unwrap().version)
@@ -2979,14 +2602,10 @@ impl<T: InvokeUiSession> Remote<T> {
             self.handler.set_cursor_id(id.to_string());
             return;
         }
-        #[cfg(feature = "flutter")]
-        let compressed = cd.colors.clone();
         match decode_cursor_data(cd) {
             Ok(mut cd) => {
                 cd.id = id;
                 self.cursor_dedupe.record(peer_id, id);
-                #[cfg(feature = "flutter")]
-                self.keep_cursor_shape(cursor_shape(id, &cd, &compressed));
                 self.handler.set_cursor_data(cd);
             }
             Err(err) => {
@@ -3001,21 +2620,9 @@ impl<T: InvokeUiSession> Remote<T> {
 /// A shape that decoded, still compressed, under the id the UI knows it by. Copied once it
 /// decoded: the message's colors may be a slice of a larger received buffer, which a clone
 /// would keep alive.
-#[cfg(feature = "flutter")]
-fn cursor_shape(id: u64, cd: &CursorData, compressed: &[u8]) -> CursorData {
-    CursorData {
-        id,
-        hotx: cd.hotx,
-        hoty: cd.hoty,
-        width: cd.width,
-        height: cd.height,
-        colors: compressed.to_vec().into(),
-        ..Default::default()
-    }
-}
 
 /// The RGBA of a shape kept by `Session::cursor_shapes`, for the UI to draw it again.
-#[cfg(any(feature = "flutter", test))]
+#[cfg(test)]
 pub(crate) fn kept_cursor_rgba(shape: CursorData) -> hbb_common::ResultType<CursorData> {
     decode_cursor_data(shape)
 }
@@ -3158,112 +2765,6 @@ impl Drop for VideoThread {
     }
 }
 
-#[cfg(test)]
-#[cfg(feature = "flutter")]
-mod tests {
-    use super::*;
-    use crate::flutter::FlutterHandler;
-
-    /// A round's `Remote` over a loopback pair, before any login: what it sends to `peer`
-    /// arrives at `far`.
-    async fn remote_and_peer() -> (Remote<FlutterHandler>, Stream, Stream) {
-        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
-            .await
-            .unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (peer, accepted) = tokio::join!(
-            hbb_common::socket_client::connect_tcp(addr.to_string(), 3000),
-            listener.accept()
-        );
-        let (accepted, far_addr) = accepted.unwrap();
-        let far = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, far_addr));
-        let (sender, receiver) = mpsc::unbounded_channel::<Data>();
-        let remote = Remote::new(Session::<FlutterHandler>::default(), receiver, sender);
-        (remote, peer.unwrap(), far)
-    }
-
-    async fn arrives(far: &mut Stream) -> bool {
-        matches!(hbb_common::timeout(300, far.next()).await, Ok(Some(Ok(_))))
-    }
-
-    fn clipboard() -> Data {
-        let mut msg = Message::new();
-        msg.set_clipboard(Clipboard {
-            content: b"copied while this login was pending".to_vec().into(),
-            ..Default::default()
-        });
-        Data::Message(msg)
-    }
-
-    fn auth_2fa() -> Data {
-        let mut msg = Message::new();
-        msg.set_auth_2fa(Auth2FA {
-            code: "123456".to_owned(),
-            ..Default::default()
-        });
-        Data::Message(msg)
-    }
-
-    // A clipboard queued before this round's login stays here; what the login itself sends
-    // through the same queue does not.
-    #[tokio::test]
-    async fn a_clipboard_queued_before_this_rounds_login_is_dropped() {
-        let (mut remote, mut peer, mut far) = remote_and_peer().await;
-        assert!(!remote.is_connected);
-        assert!(remote.handle_msg_from_ui(clipboard(), &mut peer).await);
-        assert!(
-            !arrives(&mut far).await,
-            "a clipboard went out before the login"
-        );
-        assert!(remote.handle_msg_from_ui(auth_2fa(), &mut peer).await);
-        assert!(arrives(&mut far).await, "the 2FA code was held back");
-
-        remote.is_connected = true;
-        assert!(remote.handle_msg_from_ui(clipboard(), &mut peer).await);
-        assert!(
-            arrives(&mut far).await,
-            "a clipboard after the login was held back"
-        );
-    }
-
-    #[tokio::test]
-    async fn manual_fps_update_allows_the_same_automatic_limit_again() {
-        let (mut remote, mut peer, mut far) = remote_and_peer().await;
-        let (video_sender, _video_receiver) = std::sync::mpsc::channel();
-        remote.video_threads.insert(
-            0,
-            VideoThread {
-                video_queue: Arc::new(RwLock::new(ArrayQueue::new(client::VIDEO_QUEUE_SIZE))),
-                video_sender,
-                decode_fps: Arc::new(RwLock::new(Some(23))),
-                frame_count: Default::default(),
-                discard_queue: Default::default(),
-                fps_control: Default::default(),
-            },
-        );
-
-        for (manual_fps, expected) in [(None, 20), (Some(90), 90), (None, 20)] {
-            if let Some(fps) = manual_fps {
-                let lc = &remote.handler.lc;
-                let msg = lc.write().unwrap().set_custom_fps(fps, false);
-                remote
-                    .handle_msg_from_ui(Data::Message(msg), &mut peer)
-                    .await;
-            } else {
-                remote
-                    .fps_control(true, HashMap::from([(0, 20)]), &mut peer)
-                    .await;
-            }
-            let bytes = timeout(1000, far.next())
-                .await
-                .expect("FPS update was not sent")
-                .unwrap()
-                .unwrap();
-            let msg = Message::parse_from_bytes(&bytes).unwrap();
-            assert_eq!(msg.misc().option().custom_fps, expected);
-        }
-    }
-}
 
 #[cfg(test)]
 mod cursor_dedupe_tests {

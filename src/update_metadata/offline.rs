@@ -54,18 +54,3 @@ pub(super) fn verify_offline_update_metadata_with_options(
     Ok(artifact)
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn verify_offline_update_metadata(
-    metadata_bytes: &[u8],
-    signature_bytes: &[u8],
-    requirements: OfflineUpdateMetadataRequirements<'_>,
-) -> ResultType<VerifiedUpdateArtifact> {
-    verify_offline_update_metadata_with_options(
-        metadata_bytes,
-        signature_bytes,
-        OfflineVerificationOptions {
-            requirements,
-            trusted_keys: super::TRUSTED_UPDATE_KEYS,
-        },
-    )
-}

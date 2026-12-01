@@ -9,7 +9,6 @@ use std::{
 use serde_json::{json, Map, Value};
 
 use base::{config::keys, message_proto::*};
-#[cfg(not(target_os = "ios"))]
 use hbb_common::whoami;
 use hbb_common::{
     allow_err,
@@ -257,84 +256,12 @@ pub fn need_fs_cm_send_files() -> bool {
 ///
 /// Only the `ReadDir` protocol action treats an empty path as the home directory.
 /// Callers must opt in to that protocol-specific behavior with `allow_empty`.
-#[cfg(target_os = "android")]
-pub fn is_peer_path_allowed(path: &str, allow_empty: bool) -> bool {
-    use std::path::{Component, Path, PathBuf};
-
-    if base::fs::android::is_path(Path::new(path)) {
-        return match base::fs::android::allowed(path) {
-            Ok(allowed) => allowed,
-            Err(error) => {
-                const ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
-                hbb_common::throttled_log!(
-                    ERROR_LOG_INTERVAL,
-                    warn,
-                    "Document access denied: {}",
-                    error
-                );
-                false
-            }
-        };
-    }
-
-    // Canonicalize the deepest existing ancestor and re-append the missing tail.
-    fn resolve(path: &Path) -> Option<PathBuf> {
-        let mut tail: Vec<std::ffi::OsString> = Vec::new();
-        let mut base = path.to_path_buf();
-        loop {
-            if let Ok(mut resolved) = base.canonicalize() {
-                while let Some(component) = tail.pop() {
-                    resolved.push(component);
-                }
-                return Some(resolved);
-            }
-            tail.push(base.file_name()?.to_os_string());
-            if !base.pop() {
-                return None;
-            }
-        }
-    }
-
-    if path.is_empty() {
-        return allow_empty;
-    }
-    let path = Path::new(path);
-    // `..` is never needed by the protocol and would defeat the prefix check below.
-    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
-        return false;
-    }
-    let home = base::fs::get_path(&base::fs::get_home_as_string());
-    let home = home.canonicalize().unwrap_or(home);
-    if home.as_os_str().is_empty() {
-        return false;
-    }
-    // `Path::starts_with` compares whole components, and is true for equal paths.
-    resolve(path).map_or(false, |target| target.starts_with(&home))
-}
 
 #[inline]
-#[cfg(not(target_os = "android"))]
 pub fn is_peer_path_allowed(_path: &str, _allow_empty: bool) -> bool {
     true
 }
 
-#[cfg(target_os = "android")]
-pub async fn is_peer_path_allowed_async(path: &str, allow_empty: bool) -> bool {
-    let path = path.to_owned();
-    match tokio::task::spawn_blocking(move || is_peer_path_allowed(&path, allow_empty)).await {
-        Ok(allowed) => allowed,
-        Err(error) => {
-            const ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
-            hbb_common::throttled_log!(
-                ERROR_LOG_INTERVAL,
-                error,
-                "File-transfer access check failed: {}",
-                error
-            );
-            false
-        }
-    }
-}
 
 #[inline]
 pub fn is_main() -> bool {
@@ -378,7 +305,6 @@ pub fn set_sound_input(device: String) {
 
 /// Get system's default sound input device name.
 #[inline]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_default_sound_input() -> Option<String> {
     #[cfg(not(target_os = "linux"))]
     {
@@ -405,11 +331,6 @@ pub fn get_default_sound_input() -> Option<String> {
     }
 }
 
-#[inline]
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub fn get_default_sound_input() -> Option<String> {
-    None
-}
 
 #[cfg(feature = "use_rubato")]
 pub fn resample_channels(
@@ -711,7 +632,6 @@ pub fn test_nat_type() {
         }
         IS_RUNNING.store(true, Ordering::SeqCst);
 
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         crate::ipc::get_socks_ws();
         let is_direct = Config::get_socks().is_none() && !config::use_ws();
         if !is_direct {
@@ -798,9 +718,6 @@ async fn test_nat_type_() -> ResultType<bool> {
 }
 
 pub async fn get_rendezvous_server(ms_timeout: u64) -> (String, Vec<String>, bool) {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    let (mut a, mut b) = get_rendezvous_server_(ms_timeout);
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (mut a, mut b) = get_rendezvous_server_(ms_timeout).await;
     #[cfg(windows)]
     if let Ok(lic) = crate::platform::get_license_from_exe_name() {
@@ -822,29 +739,14 @@ pub async fn get_rendezvous_server(ms_timeout: u64) -> (String, Vec<String>, boo
     (a, b, c)
 }
 
-#[inline]
-#[cfg(any(target_os = "android", target_os = "ios"))]
-fn get_rendezvous_server_(_ms_timeout: u64) -> (String, Vec<String>) {
-    (
-        Config::get_rendezvous_server(),
-        Config::get_rendezvous_servers(),
-    )
-}
 
 #[inline]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn get_rendezvous_server_(ms_timeout: u64) -> (String, Vec<String>) {
     crate::ipc::get_rendezvous_server(ms_timeout).await
 }
 
-#[inline]
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub async fn get_nat_type(_ms_timeout: u64) -> i32 {
-    Config::get_nat_type()
-}
 
 #[inline]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn get_nat_type(ms_timeout: u64) -> i32 {
     crate::ipc::get_nat_type(ms_timeout).await
 }
@@ -883,9 +785,6 @@ pub fn test_rendezvous_server() {
 }
 
 pub fn refresh_rendezvous_server() {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    test_rendezvous_server();
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     std::thread::spawn(|| {
         if crate::ipc::test_rendezvous_server().is_err() {
             test_rendezvous_server();
@@ -934,16 +833,12 @@ pub fn run_me<T: AsRef<std::ffi::OsStr>>(args: Vec<T>) -> std::io::Result<std::p
 #[inline]
 pub fn username() -> String {
     // fix bug of whoami
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     return whoami::username().trim_end_matches('\0').to_owned();
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    return DEVICE_NAME.lock().unwrap().clone();
 }
 
 // Exactly the implementation of "whoami::hostname()".
 // This wrapper is to suppress warnings.
 #[inline(always)]
-#[cfg(not(target_os = "ios"))]
 pub fn whoami_hostname() -> String {
     let mut hostname = whoami::fallible::hostname().unwrap_or_else(|_| "localhost".to_string());
     hostname.make_ascii_lowercase();
@@ -952,19 +847,12 @@ pub fn whoami_hostname() -> String {
 
 #[inline]
 pub fn hostname() -> String {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         #[allow(unused_mut)]
         let mut name = whoami_hostname();
         // some time, there is .local, some time not, so remove it for osx
-        #[cfg(target_os = "macos")]
-        if name.ends_with(".local") {
-            name = name.trim_end_matches(".local").to_owned();
-        }
         name
     }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    return DEVICE_NAME.lock().unwrap().clone();
 }
 
 #[inline]
@@ -983,7 +871,7 @@ pub fn get_sysinfo() -> serde_json::Value {
     let cpu = if cpu_freq > 0. {
         format!("{}, {}GHz, ", cpu_name, cpu_freq)
     } else {
-        "".to_owned() // android
+        "".to_owned()
     };
     let num_cpus = num_cpus::get();
     let num_pcpus = num_cpus::get_physical();
@@ -993,10 +881,7 @@ pub fn get_sysinfo() -> serde_json::Value {
     {
         os = format!("{os} - {}", system.os_version().unwrap_or_default());
     }
-    let hostname = hostname(); // sys.hostname() return localhost on android in my test
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    let out;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let hostname = hostname(); // sys.hostname() can return localhost in some environments
     let mut out;
     out = json!({
         "cpu": format!("{cpu}{num_cpus}/{num_pcpus} cores"),
@@ -1004,7 +889,6 @@ pub fn get_sysinfo() -> serde_json::Value {
         "os": os,
         "hostname": hostname,
     });
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let username = crate::platform::get_active_username();
         if !username.is_empty() && (!cfg!(windows) || username != "SYSTEM") {
@@ -1166,15 +1050,6 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
     let latest_release_version = display_version_from_release_id(&release_id)?;
 
     if get_version_number(&latest_release_version) > get_version_number(crate::VERSION) {
-        #[cfg(feature = "flutter")]
-        {
-            let mut m = HashMap::new();
-            m.insert("name", "check_software_update_finish");
-            m.insert("url", &response_url);
-            if let Ok(data) = serde_json::to_string(&m) {
-                let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, data);
-            }
-        }
         *SOFTWARE_UPDATE_URL.lock().unwrap() = response_url;
     } else {
         clear_software_update_url();
@@ -1246,14 +1121,6 @@ pub fn get_uri_prefix() -> String {
     format!("{}://", get_app_name().to_lowercase())
 }
 
-#[cfg(target_os = "macos")]
-pub fn get_full_name() -> String {
-    format!(
-        "{}.{}",
-        hbb_common::config::ORG.read().unwrap(),
-        hbb_common::config::APP_NAME.read().unwrap(),
-    )
-}
 
 pub fn is_setup(name: &str) -> bool {
     !config::is_disable_installation() && name.to_lowercase().ends_with("install.exe")
@@ -2145,7 +2012,6 @@ pub fn make_empty_dirs_response_to_json(res: &ReadEmptyDirsResponse) -> String {
 /// 1. Try to send the url scheme from ipc.
 /// 2. If failed to send the url scheme, we open a new main window to handle this url scheme.
 pub fn handle_url_scheme(url: String) {
-    #[cfg(not(target_os = "ios"))]
     if let Err(err) = crate::ipc::send_url_scheme(url.clone()) {
         log::debug!("Send the url to the existing flutter process failed, {}. Let's open a new program to handle this.", err);
         let _ = crate::run_me(vec![url]);
@@ -2171,9 +2037,6 @@ pub async fn get_key(sync: bool) -> String {
             return lic.key;
         }
     }
-    #[cfg(target_os = "ios")]
-    let mut key = Config::get_option("key");
-    #[cfg(not(target_os = "ios"))]
     let mut key = if sync {
         Config::get_option("key")
     } else {
@@ -2252,13 +2115,7 @@ pub fn check_process(arg: &str, same_session_id: bool) -> bool {
 
 #[allow(unused_mut)]
 #[cfg(not(all(target_os = "windows", not(target_pointer_width = "64"))))]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn check_process(arg: &str, mut same_uid: bool) -> bool {
-    #[cfg(target_os = "macos")]
-    if !crate::platform::is_root() && !same_uid {
-        log::warn!("Can not get other process's command line arguments on macos without root");
-        same_uid = true;
-    }
     use hbb_common::sysinfo::System;
     let mut sys = System::new();
     sys.refresh_processes();
@@ -2525,8 +2382,6 @@ pub fn load_custom_client() {
     else {
         return;
     };
-    #[cfg(target_os = "macos")]
-    let path = path.join("../Resources");
     let path = path.join("custom.txt");
     if path.is_file() {
         let Ok(data) = std::fs::read_to_string(&path) else {
@@ -2595,20 +2450,8 @@ fn read_custom_client_advanced_settings(
     }
 }
 
-#[inline]
-#[cfg(target_os = "macos")]
-pub fn get_dst_align_rgba() -> usize {
-    // https://developer.apple.com/forums/thread/712709
-    // Memory alignment should be multiple of 64.
-    if crate::ui_interface::use_texture_render() {
-        64
-    } else {
-        1
-    }
-}
 
 #[inline]
-#[cfg(not(target_os = "macos"))]
 pub fn get_dst_align_rgba() -> usize {
     1
 }
@@ -3047,7 +2890,7 @@ pub async fn get_ipv6_socket() -> Option<(Arc<UdpSocket>, bytes::Bytes)> {
     None
 }
 
-// The color is the same to `str2color()` in flutter.
+// Keep the color consistent with the UI palette.
 pub fn str2color(s: &str, alpha: u8) -> u32 {
     let bytes = s.as_bytes();
     // dart code `160 << 16 + 114 << 8 + 91` results `0`.

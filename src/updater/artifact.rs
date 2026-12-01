@@ -23,49 +23,30 @@ pub(crate) fn current_update_platform() -> &'static str {
     {
         "windows"
     }
-    #[cfg(target_os = "macos")]
-    {
-        "macos"
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     {
         std::env::consts::OS
     }
 }
 
 pub(crate) fn current_update_arch() -> &'static str {
-    #[cfg(all(target_os = "windows", not(feature = "flutter")))]
+    #[cfg(windows)]
     {
         "x86"
     }
-    #[cfg(not(all(target_os = "windows", not(feature = "flutter"))))]
+    #[cfg(target_os = "linux")]
     {
         std::env::consts::ARCH
     }
 }
 
 pub(crate) fn current_update_format(update_msi: bool) -> &'static str {
-    #[cfg(any(
-        not(target_os = "windows"),
-        all(target_os = "windows", not(feature = "flutter"))
-    ))]
     let _ = update_msi;
-    #[cfg(all(target_os = "windows", feature = "flutter"))]
-    {
-        if update_msi {
-            return "msi";
-        }
-        "exe"
-    }
-    #[cfg(all(target_os = "windows", not(feature = "flutter")))]
+    #[cfg(windows)]
     {
         "exe"
     }
-    #[cfg(target_os = "macos")]
-    {
-        "dmg"
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     {
         "unknown"
     }

@@ -101,7 +101,7 @@ jobs:
               }
             }
 
-            const touchesUi = files.some(f => /^(flutter\/lib\/|src\/ui\/)/.test(f));
+            const touchesUi = files.some(f => /^src\/ui\//.test(f));
             const hasMedia = /github\.com\/user-attachments\/(assets|files)\/|user-images\.githubusercontent\.com\/|<img\s|<video\s|https?:\/\/\S+\.(png|jpe?g|gif|webp|mp4|mov|webm)\b/i.test(body) ||
               /https?:\/\//.test(heading(/^##\s*Screenshots[^\n]*/m));
             if (touchesUi && !hasMedia && !/no ui impact/i.test(body)) {

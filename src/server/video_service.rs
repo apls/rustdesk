@@ -692,13 +692,6 @@ fn run(vs: VideoService) -> ResultType<()> {
     };
     #[cfg(feature = "vram")]
     c.set_output_texture(encoder.input_texture());
-    #[cfg(target_os = "android")]
-    if vs.source.is_monitor() {
-        if let Err(e) = check_change_scale(encoder.is_hardware()) {
-            try_broadcast_display_changed(&sp, display_idx, &c, true).ok();
-            bail!(e);
-        }
-    }
     VIDEO_QOS.lock().unwrap().store_bitrate(encoder.bitrate());
     VIDEO_QOS
         .lock()
@@ -1208,43 +1201,6 @@ fn get_recorder(
     recorder
 }
 
-#[cfg(target_os = "android")]
-fn check_change_scale(hardware: bool) -> ResultType<()> {
-    use base::config::keys::OPTION_ENABLE_ANDROID_SOFTWARE_ENCODING_HALF_SCALE as SCALE_SOFT;
-
-    // isStart flag is set at the end of startCapture() in Android, wait it to be set.
-    let n = 60; // 3s
-    for i in 0..n {
-        if scrap::is_start() == Some(true) {
-            log::info!("start flag is set");
-            break;
-        }
-        log::info!("wait for start, {i}");
-        std::thread::sleep(Duration::from_millis(50));
-        if i == n - 1 {
-            log::error!("wait for start timeout");
-        }
-    }
-    let screen_size = scrap::screen_size();
-    let scale_soft = hbb_common::config::option2bool(SCALE_SOFT, &Config::get_option(SCALE_SOFT));
-    let half_scale = !hardware && scale_soft;
-    log::info!("hardware: {hardware}, scale_soft: {scale_soft}, screen_size: {screen_size:?}",);
-    scrap::android::call_main_service_set_by_name(
-        "half_scale",
-        Some(half_scale.to_string().as_str()),
-        None,
-    )
-    .ok();
-    let old_scale = screen_size.2;
-    let new_scale = scrap::screen_size().2;
-    log::info!("old_scale: {old_scale}, new_scale: {new_scale}");
-    if old_scale != new_scale {
-        log::info!("switch due to scale changed, {old_scale} -> {new_scale}");
-        // switch is not a must, but it is better to do so.
-        bail!("SWITCH");
-    }
-    Ok(())
-}
 
 fn check_privacy_mode_changed(
     sp: &GenericService,
@@ -1268,9 +1224,8 @@ fn check_privacy_mode_changed(
 }
 
 #[inline]
-fn refresh_allowed(unfed: bool, warmed_up: bool, latency_free: bool) -> bool {
-    // Only VideoToolbox has been seen to need this; other platforms keep refreshing as before.
-    !cfg!(target_os = "macos") || unfed || warmed_up || latency_free
+fn refresh_allowed(_unfed: bool, _warmed_up: bool, _latency_free: bool) -> bool {
+    true
 }
 
 #[inline]
@@ -1317,15 +1272,8 @@ fn handle_one_frame(
         Err(e) => {
             vpx_no_output = e.is::<scrap::VpxNoOutput>();
             *encode_fail_counter += 1;
-            // Encoding errors are not frequent except on Android
-            if !cfg!(target_os = "android") {
-                log::error!("encode fail: {e:?}, times: {}", *encode_fail_counter,);
-            }
-            let max_fail_times = if cfg!(target_os = "android") && encoder.is_hardware() {
-                9
-            } else {
-                3
-            };
+            log::error!("encode fail: {e:?}, times: {}", *encode_fail_counter,);
+            let max_fail_times = 3;
             let repeat = !encoder.latency_free();
             // repeat encoders can reach max_fail_times on the first frame
             if (first && !repeat) || *encode_fail_counter >= max_fail_times {
@@ -1354,8 +1302,6 @@ fn handle_one_frame(
 
 #[inline]
 pub fn refresh() {
-    #[cfg(target_os = "android")]
-    Display::refresh_size();
 }
 
 #[cfg(windows)]
@@ -1436,7 +1382,6 @@ pub fn make_display_changed_msg(
             VideoSource::Monitor => display_service::capture_cursor_embedded(),
             VideoSource::Camera => false,
         },
-        #[cfg(not(target_os = "android"))]
         resolutions: Some(SupportedResolutions {
             resolutions: match source {
                 VideoSource::Monitor => {
@@ -1579,11 +1524,7 @@ mod tests {
 
     #[test]
     fn refresh_waits_for_hw_encoder_warmup() {
-        // Deferred on macOS only; everywhere else a refresh is always allowed.
-        assert_eq!(
-            refresh_allowed(false, false, false),
-            !cfg!(target_os = "macos")
-        );
+        assert!(refresh_allowed(false, false, false));
         assert!(refresh_allowed(false, true, false));
         assert!(refresh_allowed(false, false, true));
         // Nothing fed yet: no warm-up to lose, and a refresh can restart a stalled capturer.

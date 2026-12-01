@@ -1,11 +1,9 @@
 #[cfg(target_os = "windows")]
 use crate::client::translate;
 #[cfg(not(debug_assertions))]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::platform::breakdown_callback;
 use base::config::keys;
 #[cfg(not(debug_assertions))]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use base::platform::register_breakdown_handler;
 use hbb_common::{config, log};
 #[cfg(windows)]
@@ -28,20 +26,12 @@ pub enum CoreMainAction {
     ExitFailure(hbb_common::anyhow::Error),
 }
 
-#[cfg(target_os = "macos")]
-fn finish_macos_update(result: hbb_common::ResultType<()>) -> Option<CoreMainAction> {
-    match result {
-        Ok(()) => None,
-        Err(err) => Some(CoreMainAction::ExitFailure(err)),
-    }
-}
 
-/// shared by flutter and sciter main function
+/// Shared by the main function.
 ///
 /// [Note]
-/// If it returns [`None`], then the process will terminate, and flutter gui will not be started.
+/// If it returns [`None`], the process terminates without starting the UI.
 /// If it returns [`Some`], the action determines whether to start the UI or report failure.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn core_main() -> Option<CoreMainAction> {
     // Before global_init: with drm its is_x11() can read Config (allow-drm-capture), and Config
     // loads from a path named after the custom client's app name. global_init's first two steps
@@ -76,21 +66,6 @@ pub fn core_main() -> Option<CoreMainAction> {
         if i == 0 {
             arg_exe = arg;
         } else if i > 0 {
-            #[cfg(feature = "flutter")]
-            if [
-                "--connect",
-                "--play",
-                "--file-transfer",
-                "--view-camera",
-                "--port-forward",
-                "--terminal",
-                "--terminal-admin",
-                "--rdp",
-            ]
-            .contains(&arg.as_str())
-            {
-                _is_flutter_invoke_new_connection = true;
-            }
             if arg == "--elevate" {
                 _is_elevate = true;
             } else if arg == "--run-as-system" {
@@ -122,28 +97,10 @@ pub fn core_main() -> Option<CoreMainAction> {
         }
     }
     #[cfg(not(debug_assertions))]
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     register_breakdown_handler(breakdown_callback);
-    #[cfg(target_os = "linux")]
-    #[cfg(feature = "flutter")]
-    {
-        let (k, v) = ("LIBGL_ALWAYS_SOFTWARE", "1");
-        if config::option2bool(
-            "allow-always-software-render",
-            &config::Config::get_option("allow-always-software-render"),
-        ) {
-            std::env::set_var(k, v);
-        } else {
-            std::env::remove_var(k);
-        }
-    }
     #[cfg(windows)]
     if args.contains(&"--connect".to_string()) || args.contains(&"--view-camera".to_string()) {
         base::platform::windows::start_cpu_performance_monitor();
-    }
-    #[cfg(feature = "flutter")]
-    if _is_flutter_invoke_new_connection {
-        return core_main_invoke_new_connection(std::env::args()).map(CoreMainAction::StartUi);
     }
     let click_setup = cfg!(windows) && args.is_empty() && crate::common::is_setup(&arg_exe);
     if click_setup && !config::is_disable_installation() {
@@ -194,10 +151,6 @@ pub fn core_main() -> Option<CoreMainAction> {
     hbb_common::init_log(false, &log_name);
 
     // linux uni (url) go here.
-    #[cfg(all(target_os = "linux", feature = "flutter"))]
-    if args.len() > 0 && args[0].starts_with(&crate::get_uri_prefix()) {
-        return try_send_by_dbus(args[0].clone()).map(CoreMainAction::StartUi);
-    }
 
     #[cfg(windows)]
     if !crate::platform::is_installed()
@@ -217,10 +170,6 @@ pub fn core_main() -> Option<CoreMainAction> {
         return None;
     }
     if args.is_empty() || crate::common::is_empty_uni_link(&args[0]) {
-        #[cfg(target_os = "macos")]
-        {
-            crate::platform::macos::try_remove_temp_update_dir(None);
-        }
 
         #[cfg(windows)]
         {
@@ -229,7 +178,7 @@ pub fn core_main() -> Option<CoreMainAction> {
         }
         std::thread::spawn(move || crate::start_server(false, no_server));
     } else {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         // Root CLI management commands must talk to the user `--server` main IPC.
         // Example: `sudo rustdesk --option custom-rendezvous-server` should query the
         // user's IPC instead of root's `/tmp/<app>-0/ipc`; `connect()` still limits this
@@ -363,12 +312,6 @@ pub fn core_main() -> Option<CoreMainAction> {
                 return None;
             }
         }
-        #[cfg(target_os = "macos")]
-        {
-            if args[0] == "--update" {
-                return finish_macos_update(crate::manual_update::execute_macos_update(&args));
-            }
-        }
         if args[0] == "--remove" {
             if args.len() == 2 {
                 // sleep a while so that process of removed exe exit
@@ -411,13 +354,6 @@ pub fn core_main() -> Option<CoreMainAction> {
             {
                 crate::start_server(true, false);
             }
-            #[cfg(target_os = "macos")]
-            {
-                let handler = std::thread::spawn(move || crate::start_server(true, false));
-                crate::tray::start_tray();
-                // prevent server exit when encountering errors from tray
-                hbb_common::allow_err!(handler.join());
-            }
             return None;
         } else if args[0] == "--import-config" {
             if args.len() == 2 {
@@ -458,18 +394,6 @@ pub fn core_main() -> Option<CoreMainAction> {
             if config::Config::is_disable_unlock_pin() {
                 println!("Unlock PIN is disabled!");
                 return None;
-            }
-            #[cfg(feature = "flutter")]
-            if args.len() == 2 {
-                if crate::platform::is_installed() && is_root() {
-                    if let Err(err) = crate::ipc::set_unlock_pin(args[1].to_owned(), false) {
-                        println!("{err}");
-                    } else {
-                        println!("Done!");
-                    }
-                } else {
-                    println!("Installation and administrative privileges required!");
-                }
             }
             return None;
         } else if args[0] == "--get-id" {
@@ -715,10 +639,9 @@ pub fn core_main() -> Option<CoreMainAction> {
             return None;
         } else if args[0] == "--cm" {
             // call connection manager to establish connections
-            // meanwhile, return true to call flutter window to show control panel
+            // Return true to show the control panel.
             crate::ui_interface::start_option_status_sync();
         } else if args[0] == "--whiteboard" {
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
                 crate::whiteboard::run();
             }
@@ -733,9 +656,6 @@ pub fn core_main() -> Option<CoreMainAction> {
         }
     }
     //_async_logger_holder.map(|x| x.flush());
-    #[cfg(feature = "flutter")]
-    return Some(CoreMainAction::StartUi(flutter_args));
-    #[cfg(not(feature = "flutter"))]
     return Some(CoreMainAction::StartUi(args));
 }
 
@@ -769,106 +689,10 @@ fn import_config(path: &str) {
 ///
 /// [Note]
 /// this is for invoke new connection from dbus.
-/// If it returns [`None`], then the process will terminate, and flutter gui will not be started.
-/// If it returns [`Some`], then the process will continue, and flutter gui will be started.
-#[cfg(feature = "flutter")]
-fn core_main_invoke_new_connection(mut args: std::env::Args) -> Option<Vec<String>> {
-    let mut authority = None;
-    let mut id = None;
-    let mut param_array = vec![];
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--connect" | "--play" | "--file-transfer" | "--view-camera" | "--port-forward"
-            | "--terminal" | "--terminal-admin" | "--rdp" => {
-                authority = Some((&arg.to_string()[2..]).to_owned());
-                id = args.next();
-            }
-            "--password" => {
-                if let Some(password) = args.next() {
-                    param_array.push(format!("password={password}"));
-                }
-            }
-            "--relay" => {
-                param_array.push(format!("relay=true"));
-            }
-            "--request-approval" => {
-                param_array.push("request-approval=true".to_owned());
-            }
-            // inner
-            "--switch_uuid" => {
-                if let Some(switch_uuid) = args.next() {
-                    param_array.push(format!("switch_uuid={switch_uuid}"));
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut uni_links = Default::default();
-    if let Some(authority) = authority {
-        if let Some(mut id) = id {
-            let app_name = crate::get_app_name();
-            let ext = format!(".{}", app_name.to_lowercase());
-            if id.ends_with(&ext) {
-                id = id.replace(&ext, "");
-            }
-            let params = param_array.join("&");
-            let params_flag = if params.is_empty() { "" } else { "?" };
-            uni_links = format!(
-                "{}{}/{}{}{}",
-                crate::get_uri_prefix(),
-                authority,
-                id,
-                params_flag,
-                params
-            );
-        }
-    }
-    if uni_links.is_empty() {
-        return None;
-    }
+/// If it returns [`None`], the process terminates without starting the UI.
+/// If it returns [`Some`], the process continues and starts the UI.
 
-    #[cfg(target_os = "linux")]
-    return try_send_by_dbus(uni_links);
 
-    #[cfg(windows)]
-    {
-        use winapi::um::winuser::WM_USER;
-        let res = crate::platform::send_message_to_hnwd(
-            &crate::platform::FLUTTER_RUNNER_WIN32_WINDOW_CLASS,
-            &crate::get_app_name(),
-            (WM_USER + 2) as _, // referred from unilinks desktop pub
-            uni_links.as_str(),
-            false,
-        );
-        return if res { None } else { Some(Vec::new()) };
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return if let Err(_) = crate::ipc::send_url_scheme(uni_links) {
-            Some(Vec::new())
-        } else {
-            None
-        };
-    }
-}
-
-#[cfg(all(target_os = "linux", feature = "flutter"))]
-fn try_send_by_dbus(uni_links: String) -> Option<Vec<String>> {
-    use crate::dbus::invoke_new_connection;
-
-    match invoke_new_connection(uni_links) {
-        Ok(()) => {
-            return None;
-        }
-        Err(err) => {
-            log::error!("{}", err.as_ref());
-            // return Some to invoke this url by self
-            return Some(Vec::new());
-        }
-    }
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn is_root() -> bool {
     #[cfg(windows)]
     {
@@ -879,7 +703,7 @@ fn is_root() -> bool {
     crate::platform::is_root()
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn is_user_main_ipc_scope_cli_command(args: &[String]) -> bool {
     matches!(
         args.first().map(String::as_str),

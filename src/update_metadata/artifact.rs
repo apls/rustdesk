@@ -8,8 +8,6 @@ use url::Url;
 #[derive(Clone, Copy)]
 pub(super) enum ArtifactUrlPolicy<'a> {
     ExactPrefix(&'a str),
-    #[cfg(target_os = "macos")]
-    SignedHttps,
 }
 
 pub(super) fn validate_artifact(
@@ -48,18 +46,6 @@ fn validate_artifact_url_policy(
             if artifact.url != expected_url {
                 return Err(anyhow!(
                     "update artifact URL is outside expected release prefix"
-                ));
-            }
-        }
-        #[cfg(target_os = "macos")]
-        ArtifactUrlPolicy::SignedHttps => {
-            if _parsed_url.scheme() != "https"
-                || _parsed_url.host_str().is_none()
-                || !_parsed_url.username().is_empty()
-                || _parsed_url.password().is_some()
-            {
-                return Err(anyhow!(
-                    "signed update artifact URL must be an HTTPS URL without credentials"
                 ));
             }
         }

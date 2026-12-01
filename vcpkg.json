@@ -9,10 +9,6 @@
       "host": false
     },
     {
-      "name": "cpu-features",
-      "platform": "android"
-    },
-    {
       "name": "libjpeg-turbo",
       "host": true
     },
@@ -52,12 +48,12 @@
     {
       "name": "mfx-dispatch",
       "host": true,
-      "platform": "((x86 | x64) & (android | linux)) | (windows & !uwp)"
+      "platform": "((x86 | x64) & linux) | (windows & !uwp)"
     },
     {
       "name": "mfx-dispatch",
       "host": false,
-      "platform": "((x86 | x64) & (android | linux)) | (windows & !uwp)"
+      "platform": "((x86 | x64) & linux) | (windows & !uwp)"
     },
     {
       "name": "ffmpeg",
@@ -76,12 +72,7 @@
           "platform": "(windows & !arm & static)"
         }
       ],
-      "platform": "((windows | (linux & !arm32) | osx) & static)"
-    },
-    {
-      "name": "ffmpeg",
-      "host": false,
-      "platform": "((android | ios | (linux & arm32)) & static)"
+      "platform": "((windows | (linux & !arm32)) & static)"
     }
   ],
   "vcpkg-configuration": {
@@ -91,9 +82,6 @@
     },
     "overlay-ports": [
       "./res/vcpkg"
-    ],
-    "overlay-triplets": [
-      "./res/vcpkg-triplets"
     ]
   },
   "overrides": [

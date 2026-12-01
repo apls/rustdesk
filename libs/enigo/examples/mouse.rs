@@ -25,7 +25,6 @@ fn main() {
     enigo.mouse_click(MouseButton::Left);
     thread::sleep(wait_time);
 
-    #[cfg(not(target_os = "macos"))]
     {
         #[cfg(windows)]
         enigo.mouse_scroll_x(2 * WHEEL_DELTA as i32);

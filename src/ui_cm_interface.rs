@@ -1,12 +1,9 @@
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::ipc::Connection;
-#[cfg(not(any(target_os = "ios")))]
 use crate::ipc::{self, Data};
 #[cfg(target_os = "windows")]
 use crate::{clipboard::ClipboardSide, ipc::ClipboardNonFile};
 #[cfg(target_os = "windows")]
 use base::config::keys::*;
-#[cfg(not(any(target_os = "ios")))]
 use base::fs::serialize_transfer_job;
 use base::{
     config::keys::{OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW, OPTION_FILE_TRANSFER_MAX_FILES},
@@ -15,7 +12,6 @@ use base::{
 };
 #[cfg(target_os = "windows")]
 use clipboard::ContextSend;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use hbb_common::tokio::sync::mpsc::unbounded_channel;
 #[cfg(target_os = "windows")]
 use hbb_common::tokio::sync::Mutex as TokioMutex;
@@ -32,9 +28,6 @@ use hbb_common::{
     ResultType,
 };
 use serde_derive::Serialize;
-#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
-use std::iter::FromIterator;
-#[cfg(not(any(target_os = "ios")))]
 use std::path::PathBuf;
 #[cfg(target_os = "windows")]
 use std::sync::Arc;
@@ -49,7 +42,6 @@ use std::{
 
 /// Default maximum number of files allowed per transfer request.
 /// Unit: number of files (not bytes).
-#[cfg(not(any(target_os = "ios")))]
 const DEFAULT_MAX_VALIDATED_FILES: usize = 10_000;
 
 /// Maximum number of files allowed in a single file transfer request.
@@ -63,7 +55,6 @@ const DEFAULT_MAX_VALIDATED_FILES: usize = 10_000;
 /// Unit: number of files (not bytes).
 /// Default: 10,000 files.
 /// Configured via: `OPTION_FILE_TRANSFER_MAX_FILES` ("file-transfer-max-files")
-#[cfg(not(any(target_os = "ios")))]
 static MAX_VALIDATED_FILES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
 /// Get the maximum number of files allowed per transfer request.
@@ -77,7 +68,6 @@ static MAX_VALIDATED_FILES: std::sync::OnceLock<usize> = std::sync::OnceLock::ne
 ///   (Note: negative values are not valid for `usize` and will cause parsing to fail.)
 ///
 /// Unit: number of files.
-#[cfg(not(any(target_os = "ios")))]
 #[inline]
 pub fn get_max_validated_files() -> usize {
     // If `OPTION_FILE_TRANSFER_MAX_FILES` unset, negative, or non-integer, use
@@ -110,7 +100,6 @@ pub fn get_max_validated_files() -> usize {
 /// # Returns
 /// * `Ok(())` if within limit
 /// * `Err(String)` with error message if limit exceeded
-#[cfg(not(any(target_os = "ios")))]
 pub fn check_file_count_limit(file_count: usize) -> Result<(), String> {
     let max_files = get_max_validated_files();
     if file_count > max_files {
@@ -150,11 +139,9 @@ pub struct Client {
     pub in_voice_call: bool,
     pub incoming_voice_call: bool,
     #[serde(skip)]
-    #[cfg(not(any(target_os = "ios")))]
     tx: UnboundedSender<Data>,
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 struct IpcTaskRunner<T: InvokeUiCM> {
     stream: Connection,
     cm: ConnectionManager<T>,
@@ -235,7 +222,7 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         block_input: bool,
         privacy_mode: bool,
         from_switch: bool,
-        #[cfg(not(any(target_os = "ios")))] tx: mpsc::UnboundedSender<Data>,
+ tx: mpsc::UnboundedSender<Data>,
     ) {
         let client = Client {
             id,
@@ -257,7 +244,6 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
             block_input,
             privacy_mode,
             from_switch,
-            #[cfg(not(any(target_os = "ios")))]
             tx,
             in_voice_call: false,
             incoming_voice_call: false,
@@ -297,31 +283,14 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
             crate::clipboard::try_empty_clipboard_files(ClipboardSide::Host, id);
         }
 
-        #[cfg(any(target_os = "android"))]
-        if CLIENTS
-            .read()
-            .unwrap()
-            .iter()
-            .filter(|(_k, v)| !v.is_file_transfer && !v.is_terminal)
-            .next()
-            .is_none()
-        {
-            if let Err(e) =
-                scrap::android::call_main_service_set_by_name("stop_capture", None, None)
-            {
-                log::debug!("stop_capture err:{}", e);
-            }
-        }
 
         self.ui_handler.remove_connection(id, close);
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn show_elevation(&self, show: bool) {
         self.ui_handler.show_elevation(show);
     }
 
-    #[cfg(not(target_os = "ios"))]
     fn voice_call_started(&self, id: i32) {
         if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
             client.incoming_voice_call = false;
@@ -330,7 +299,6 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         }
     }
 
-    #[cfg(not(target_os = "ios"))]
     fn voice_call_incoming(&self, id: i32) {
         if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
             client.incoming_voice_call = true;
@@ -339,7 +307,6 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         }
     }
 
-    #[cfg(not(target_os = "ios"))]
     fn voice_call_closed(&self, id: i32, _reason: &str) {
         if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
             client.incoming_voice_call = false;
@@ -350,7 +317,6 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
 }
 
 #[inline]
-#[cfg(not(any(target_os = "ios")))]
 pub fn check_click_time(id: i32) {
     if let Some(client) = CLIENTS.read().unwrap().get(&id) {
         allow_err!(client.tx.send(Data::ClickTime(0)));
@@ -363,7 +329,6 @@ pub fn get_click_time() -> i64 {
 }
 
 #[inline]
-#[cfg(not(any(target_os = "ios")))]
 pub fn authorize(id: i32) {
     if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
         client.authorized = true;
@@ -372,7 +337,6 @@ pub fn authorize(id: i32) {
 }
 
 #[inline]
-#[cfg(not(any(target_os = "ios")))]
 pub fn close(id: i32) {
     if let Some(client) = CLIENTS.read().unwrap().get(&id) {
         allow_err!(client.tx.send(Data::Close));
@@ -395,7 +359,6 @@ pub fn remove(id: i32) {
 
 // server mode send chat to peer
 #[inline]
-#[cfg(not(any(target_os = "ios")))]
 pub fn send_chat(id: i32, text: String) {
     let clients = CLIENTS.read().unwrap();
     if let Some(client) = clients.get(&id) {
@@ -404,11 +367,7 @@ pub fn send_chat(id: i32, text: String) {
 }
 
 #[inline]
-#[cfg(not(any(target_os = "ios")))]
 pub fn switch_permission(id: i32, name: String, enabled: bool) {
-    #[cfg(target_os = "android")]
-    let is_keyboard_permission = name == "keyboard";
-    #[cfg(not(target_os = "android"))]
     let is_keyboard_permission = false;
     if !option2bool(
         OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW,
@@ -428,37 +387,7 @@ pub fn switch_permission(id: i32, name: String, enabled: bool) {
     };
 }
 
-#[inline]
-#[cfg(target_os = "android")]
-pub fn switch_permission_all(name: String, enabled: bool) {
-    if name != "keyboard"
-        && !option2bool(
-            OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW,
-            &crate::get_builtin_option(OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW),
-        )
-    {
-        log::info!(
-            "blocked cm switch_permission_all by policy, permission={}, enabled={}",
-            name,
-            enabled
-        );
-        return;
-    }
-    for (_, client) in CLIENTS.read().unwrap().iter() {
-        allow_err!(client.tx.send(Data::SwitchPermission {
-            name: name.clone(),
-            enabled
-        }));
-    }
-}
 
-#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
-#[inline]
-pub fn get_clients_state() -> String {
-    let clients = CLIENTS.read().unwrap();
-    let res = Vec::from_iter(clients.values().cloned());
-    serde_json::to_string(&res).unwrap_or("".into())
-}
 
 #[inline]
 pub fn get_clients_length() -> usize {
@@ -466,23 +395,8 @@ pub fn get_clients_length() -> usize {
     clients.len()
 }
 
-#[inline]
-#[cfg(target_os = "android")]
-pub fn has_active_clients() -> bool {
-    let clients = CLIENTS.read().unwrap();
-    clients.values().any(|c| !c.disconnected)
-}
 
-#[inline]
-#[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn switch_back(id: i32) {
-    if let Some(client) = CLIENTS.read().unwrap().get(&id) {
-        allow_err!(client.tx.send(Data::SwitchSidesBack));
-    };
-}
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl<T: InvokeUiCM> IpcTaskRunner<T> {
     async fn run(&mut self) {
         use hbb_common::config::LocalConfig;
@@ -842,7 +756,6 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
     }
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tokio::main(flavor = "current_thread")]
 pub async fn start_ipc<T: InvokeUiCM>(cm: ConnectionManager<T>) {
     #[cfg(target_os = "windows")]
@@ -878,112 +791,7 @@ pub async fn start_ipc<T: InvokeUiCM>(cm: ConnectionManager<T>) {
     quit_cm();
 }
 
-#[cfg(target_os = "android")]
-#[tokio::main(flavor = "current_thread")]
-pub async fn start_listen<T: InvokeUiCM>(
-    cm: ConnectionManager<T>,
-    mut rx: mpsc::UnboundedReceiver<Data>,
-    tx: mpsc::UnboundedSender<Data>,
-) {
-    let mut current_id = 0;
-    let mut write_jobs: Vec<fs::TransferJob> = Vec::new();
-    loop {
-        match rx.recv().await {
-            Some(Data::Login {
-                id,
-                is_file_transfer,
-                is_view_camera,
-                is_terminal,
-                port_forward,
-                peer_id,
-                name,
-                avatar,
-                authorized,
-                keyboard,
-                clipboard,
-                audio,
-                file,
-                restart,
-                recording,
-                block_input,
-                privacy_mode,
-                from_switch,
-                ..
-            }) => {
-                current_id = id;
-                cm.add_connection(
-                    id,
-                    is_file_transfer,
-                    is_view_camera,
-                    is_terminal,
-                    port_forward,
-                    peer_id,
-                    name,
-                    avatar,
-                    authorized,
-                    keyboard,
-                    clipboard,
-                    audio,
-                    file,
-                    restart,
-                    recording,
-                    block_input,
-                    privacy_mode,
-                    from_switch,
-                    tx.clone(),
-                );
-            }
-            Some(Data::ChatMessage { text }) => {
-                cm.new_message(current_id, text);
-            }
-            Some(Data::FS(fs)) => {
-                // Android doesn't need CM-side file reading (no need_validate_file_read_access)
-                let mut read_jobs_placeholder: Vec<fs::TransferJob> = Vec::new();
-                handle_fs(
-                    fs,
-                    &mut write_jobs,
-                    &mut read_jobs_placeholder,
-                    &tx,
-                    None,
-                    current_id,
-                )
-                .await;
-            }
-            Some(Data::Close) => {
-                break;
-            }
-            Some(Data::StartVoiceCall) => {
-                cm.voice_call_started(current_id);
-            }
-            Some(Data::VoiceCallIncoming) => {
-                cm.voice_call_incoming(current_id);
-            }
-            Some(Data::CloseVoiceCall(reason)) => {
-                cm.voice_call_closed(current_id, reason.as_str());
-            }
-            None => {
-                break;
-            }
-            _ => {}
-        }
-    }
-    cm.remove_connection(current_id, true);
-    for job in &mut write_jobs {
-        if let Err(error) = job.cancel_document().await {
-            const CLEANUP_ERROR_LOG_INTERVAL: std::time::Duration =
-                std::time::Duration::from_secs(60);
-            hbb_common::throttled_log!(
-                CLEANUP_ERROR_LOG_INTERVAL,
-                warn,
-                "Failed to clean up document transfer {} on disconnect: {}",
-                job.id(),
-                error
-            );
-        }
-    }
-}
 
-#[cfg(not(any(target_os = "ios")))]
 async fn handle_fs(
     fs: ipc::FS,
     write_jobs: &mut Vec<fs::TransferJob>,
@@ -995,56 +803,6 @@ async fn handle_fs(
     // Android is scoped-storage only, so every peer supplied path has to stay inside the
     // app workspace. This is the filesystem boundary, keep it enforced here even though
     // `Connection` rejects out-of-workspace requests earlier as well.
-    #[cfg(target_os = "android")]
-    {
-        // (path, job id, file num, allow empty) of the peer supplied path this message
-        // acts on.
-        let checked: Option<(&str, i32, i32, bool)> = match &fs {
-            ipc::FS::ReadEmptyDirs { dir, .. } => Some((dir.as_str(), -1, -1, false)),
-            ipc::FS::ReadDir { dir, .. } => Some((dir.as_str(), -1, -1, true)),
-            ipc::FS::RemoveDir { path, id, .. } | ipc::FS::CreateDir { path, id } => {
-                Some((path.as_str(), *id, 0, false))
-            }
-            ipc::FS::Rename { path, id, .. } => Some((path.as_str(), *id, 0, false)),
-            ipc::FS::RemoveFile { path, id, file_num } => {
-                Some((path.as_str(), *id, *file_num, false))
-            }
-            ipc::FS::ReadAllFiles { path, id, .. } => Some((path.as_str(), *id, -1, false)),
-            ipc::FS::NewWrite {
-                path, id, file_num, ..
-            }
-            | ipc::FS::ReadFile {
-                path, id, file_num, ..
-            } => Some((path.as_str(), *id, *file_num, false)),
-            _ => None,
-        };
-        if let Some((path, id, file_num, allow_empty)) = checked {
-            if !crate::common::is_peer_path_allowed_async(path, allow_empty).await {
-                log::warn!("Reject file operation outside the app workspace: {}", path);
-                if id >= 0 {
-                    send_raw(fs::new_error(id, "Permission denied", file_num), tx);
-                }
-                return;
-            }
-        }
-        if let ipc::FS::Rename { path, new_name, id } = &fs {
-            let destination = std::path::Path::new(path)
-                .parent()
-                .map(|parent| parent.join(new_name));
-            let allowed = match destination.as_deref().and_then(std::path::Path::to_str) {
-                Some(path) => crate::common::is_peer_path_allowed_async(path, false).await,
-                None => false,
-            };
-            if !allowed {
-                log::warn!(
-                    "Reject rename destination outside the app workspace: {:?}",
-                    destination
-                );
-                send_raw(fs::new_error(*id, "Permission denied", 0), tx);
-                return;
-            }
-        }
-    }
     match fs {
         ipc::FS::ReadEmptyDirs {
             dir,
@@ -1113,12 +871,6 @@ async fn handle_fs(
         }
         ipc::FS::CancelWrite { id } => {
             if let Some(job) = fs::remove_job(id, write_jobs) {
-                #[cfg(target_os = "android")]
-                let mut job = job;
-                #[cfg(target_os = "android")]
-                if let Err(error) = job.cancel_document().await {
-                    send_raw(fs::new_error(id, error, job.file_num()), tx);
-                }
                 job.remove_download_file();
                 if let Some(tx) = tx_log {
                     if let Err(e) = tx.send(serialize_transfer_job(&job, false, true, "")) {
@@ -1129,13 +881,6 @@ async fn handle_fs(
         }
         ipc::FS::WriteDone { id, file_num } => {
             if let Some(job) = fs::remove_job(id, write_jobs) {
-                #[cfg(target_os = "android")]
-                let mut job = job;
-                #[cfg(target_os = "android")]
-                if let Err(error) = job.finish_document().await {
-                    send_raw(fs::new_error(id, error, file_num), tx);
-                    return;
-                }
                 job.modify_time();
                 send_raw(fs::new_done(id, file_num), tx);
                 tx_log.map(|tx| tx.send(serialize_transfer_job(&job, true, false, "")));
@@ -1143,20 +888,6 @@ async fn handle_fs(
         }
         ipc::FS::WriteError { id, file_num, err } => {
             if let Some(job) = fs::remove_job(id, write_jobs) {
-                #[cfg(target_os = "android")]
-                let mut job = job;
-                #[cfg(target_os = "android")]
-                if let Err(error) = job.cancel_document().await {
-                    const CLEANUP_ERROR_LOG_INTERVAL: std::time::Duration =
-                        std::time::Duration::from_secs(60);
-                    hbb_common::throttled_log!(
-                        CLEANUP_ERROR_LOG_INTERVAL,
-                        warn,
-                        "Failed to clean up document transfer {}: {}",
-                        id,
-                        error
-                    );
-                }
                 tx_log.map(|tx| tx.send(serialize_transfer_job(&job, false, false, &err)));
                 send_raw(fs::new_error(job.id(), err, file_num), tx);
             }
@@ -1207,18 +938,6 @@ async fn handle_fs(
                 if let Some(file) = job.files().get(file_num as usize) {
                     if let fs::DataSource::FilePath(p) = &job.data_source {
                         let path = get_string(&fs::TransferJob::join(p, &file.name));
-                        #[cfg(target_os = "android")]
-                        let digest_result = if fs::android::is_path(path.as_ref()) {
-                            spawn_blocking(move || {
-                                is_write_need_confirmation(is_resume, &path, &digest)
-                            })
-                            .await
-                            .map_err(hbb_common::anyhow::Error::from)
-                            .and_then(|result| result)
-                        } else {
-                            is_write_need_confirmation(is_resume, &path, &digest)
-                        };
-                        #[cfg(not(target_os = "android"))]
                         let digest_result = is_write_need_confirmation(is_resume, &path, &digest);
                         match digest_result {
                             Ok(digest_result) => {
@@ -1343,7 +1062,6 @@ async fn handle_fs(
 /// `src/server/connection.rs`. On non-Windows platforms, Connection handles
 /// read jobs directly. Both use `TransferJob::new_read()` with similar logic.
 /// When modifying job creation or validation, ensure both paths stay in sync.
-#[cfg(not(any(target_os = "ios")))]
 async fn start_read_job(
     path: String,
     file_num: i32,
@@ -1456,7 +1174,6 @@ async fn start_read_job(
 /// `libs/base/src/fs.rs`. The logic mirrors that implementation
 /// but communicates via IPC instead of direct network stream.
 /// When modifying job processing logic, ensure both implementations stay in sync.
-#[cfg(not(any(target_os = "ios")))]
 async fn handle_read_jobs_tick(
     jobs: &mut Vec<fs::TransferJob>,
     tx: &UnboundedSender<Data>,
@@ -1555,7 +1272,6 @@ async fn handle_read_jobs_tick(
 /// `libs/base/src/fs.rs`. It calls `init_data_stream_for_cm()` and sends
 /// digest via IPC instead of direct network stream.
 /// When modifying initialization or digest logic, ensure both paths stay in sync.
-#[cfg(not(any(target_os = "ios")))]
 async fn init_read_job_for_cm(
     job: &mut fs::TransferJob,
     tx: &UnboundedSender<Data>,
@@ -1583,7 +1299,6 @@ async fn init_read_job_for_cm(
     Ok(())
 }
 
-#[cfg(not(any(target_os = "ios")))]
 async fn read_all_files(
     path: String,
     include_hidden: bool,
@@ -1625,7 +1340,6 @@ async fn read_all_files(
     }
 }
 
-#[cfg(not(any(target_os = "ios")))]
 async fn read_empty_dirs(dir: &str, include_hidden: bool, tx: &UnboundedSender<Data>) {
     let path = dir.to_owned();
     let path_clone = dir.to_owned();
@@ -1645,13 +1359,9 @@ async fn read_empty_dirs(dir: &str, include_hidden: bool, tx: &UnboundedSender<D
     }
 }
 
-#[cfg(not(any(target_os = "ios")))]
 async fn read_dir(dir: &str, include_hidden: bool, tx: &UnboundedSender<Data>) {
     let path = {
         if dir.is_empty() {
-            #[cfg(target_os = "android")]
-            let home = fs::get_path(&fs::get_home_as_string());
-            #[cfg(not(target_os = "android"))]
             let home = Config::get_home();
             home
         } else {
@@ -1673,7 +1383,6 @@ async fn read_dir(dir: &str, include_hidden: bool, tx: &UnboundedSender<Data>) {
     send_raw(msg_out, tx);
 }
 
-#[cfg(not(any(target_os = "ios")))]
 async fn handle_result<F: std::fmt::Display, S: std::fmt::Display>(
     res: std::result::Result<std::result::Result<(), F>, S>,
     id: i32,
@@ -1693,7 +1402,6 @@ async fn handle_result<F: std::fmt::Display, S: std::fmt::Display>(
     }
 }
 
-#[cfg(not(any(target_os = "ios")))]
 async fn remove_file(path: String, id: i32, file_num: i32, tx: &UnboundedSender<Data>) {
     handle_result(
         spawn_blocking(move || fs::remove_file(&path)).await,
@@ -1704,7 +1412,6 @@ async fn remove_file(path: String, id: i32, file_num: i32, tx: &UnboundedSender<
     .await;
 }
 
-#[cfg(not(any(target_os = "ios")))]
 async fn create_dir(path: String, id: i32, tx: &UnboundedSender<Data>) {
     handle_result(
         spawn_blocking(move || fs::create_dir(&path)).await,
@@ -1715,7 +1422,6 @@ async fn create_dir(path: String, id: i32, tx: &UnboundedSender<Data>) {
     .await;
 }
 
-#[cfg(not(any(target_os = "ios")))]
 async fn rename_file(path: String, new_name: String, id: i32, tx: &UnboundedSender<Data>) {
     handle_result(
         spawn_blocking(move || fs::rename_file(&path, &new_name)).await,
@@ -1726,19 +1432,10 @@ async fn rename_file(path: String, new_name: String, id: i32, tx: &UnboundedSend
     .await;
 }
 
-#[cfg(not(any(target_os = "ios")))]
 async fn remove_dir(path: String, id: i32, recursive: bool, tx: &UnboundedSender<Data>) {
     let path = fs::get_path(&path);
     handle_result(
         spawn_blocking(move || {
-            #[cfg(target_os = "android")]
-            if fs::android::is_path(&path) {
-                return if recursive {
-                    fs::android::remove_empty_tree(&fs::get_string(&path))
-                } else {
-                    fs::android::remove_empty_dir(&fs::get_string(&path))
-                };
-            }
             if recursive {
                 fs::remove_all_empty_dir(&path)
             } else {
@@ -1753,7 +1450,6 @@ async fn remove_dir(path: String, id: i32, recursive: bool, tx: &UnboundedSender
     .await;
 }
 
-#[cfg(not(any(target_os = "ios")))]
 fn send_raw(msg: Message, tx: &UnboundedSender<Data>) {
     match msg.write_to_bytes() {
         Ok(bytes) => {
@@ -1796,34 +1492,15 @@ pub fn elevate_portable(_id: i32) {
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
-#[inline]
-pub fn handle_incoming_voice_call(id: i32, accept: bool) {
-    if let Some(client) = CLIENTS.read().unwrap().get(&id) {
-        // Not handled in iOS yet.
-        #[cfg(not(any(target_os = "ios")))]
-        allow_err!(client.tx.send(Data::VoiceCallResponse(accept)));
-    };
-}
 
-#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
-#[inline]
-pub fn close_voice_call(id: i32) {
-    if let Some(client) = CLIENTS.read().unwrap().get(&id) {
-        // Not handled in iOS yet.
-        #[cfg(not(any(target_os = "ios")))]
-        allow_err!(client.tx.send(Data::CloseVoiceCall("".to_owned())));
-    };
-}
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn quit_cm() {
     // in case of std::process::exit not work
     log::info!("quit cm");
     CLIENTS.write().unwrap().clear();
     // `quit_gui()` ends the process on Windows and macOS, but on Linux it calls
     // `gtk_main_quit()`, which has no effect in the Flutter connection manager:
-    // `flutter/linux/main.cc` runs `g_application_run()` (GtkApplication), so
+    // The GTK application loop is already running, so
     // `gtk_main()` is never called. Exit directly instead, otherwise this
     // process keeps running while no longer serving the `_cm` ipc endpoint, so
     // the server can't reuse it and spawns one more connection manager.
@@ -1831,9 +1508,6 @@ pub fn quit_cm() {
     // NOTE: a client merely disconnecting does not come here, the Flutter side
     // closes the window then, so this is a fallback rather than an explanation
     // for the stale processes of #15698.
-    #[cfg(all(target_os = "linux", feature = "flutter"))]
-    std::process::exit(0);
-    #[cfg(not(all(target_os = "linux", feature = "flutter")))]
     crate::platform::quit_gui();
 }
 
@@ -1847,7 +1521,6 @@ mod tests {
     use std::fs;
 
     #[test]
-    #[cfg(not(any(target_os = "ios")))]
     fn read_all_files_success() {
         let rt = Runtime::new().unwrap();
         rt.block_on(async {
@@ -1873,7 +1546,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(target_os = "ios")))]
     fn read_dir_reports_success_and_error() {
         let rt = Runtime::new().unwrap();
         rt.block_on(async {
