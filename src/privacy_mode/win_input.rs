@@ -13,13 +13,13 @@ use winapi::{
         minwindef::{BOOL, DWORD, FALSE, HMODULE, LOBYTE, LPARAM, LRESULT, TRUE, UINT, WPARAM},
         ntdef::NULL,
         windef::{HHOOK, HWND, POINT},
-        winnt::PROCESS_QUERY_LIMITED_INFORMATION,
     },
     um::{
         handleapi::CloseHandle,
         libloaderapi::GetModuleHandleExA,
-        processthreadsapi::{GetCurrentProcessId, GetCurrentThreadId},
-        winbase::{OpenProcess, QueryFullProcessImageNameW},
+        processthreadsapi::{GetCurrentProcessId, GetCurrentThreadId, OpenProcess},
+        winbase::QueryFullProcessImageNameW,
+        winnt::PROCESS_QUERY_LIMITED_INFORMATION,
         winuser::*,
     },
 };
@@ -29,10 +29,15 @@ const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 4;
 
 const WM_USER_EXIT_HOOK: u32 = WM_USER + 1;
 
+struct SendHwnd(HWND);
+// Raw window handles are process-wide identifiers, safe to hand between
+// the hook thread and the privacy-mode caller thread.
+unsafe impl Send for SendHwnd {}
+
 lazy_static::lazy_static! {
     static ref CUR_HOOK_THREAD_ID: Mutex<DWORD> = Mutex::new(0);
     static ref RUSTDESK_PID_CACHE: Mutex<HashMap<DWORD, bool>> = Mutex::new(HashMap::new());
-    static ref RAISED_HWND: Mutex<Vec<HWND>> = Mutex::new(Vec::new());
+    static ref RAISED_HWND: Mutex<Vec<SendHwnd>> = Mutex::new(Vec::new());
 }
 
 const MAX_PID_CACHE: usize = 128;
@@ -103,8 +108,8 @@ unsafe extern "system" fn raise_rustdesk_window(hwnd: HWND, l_param: LPARAM) -> 
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         ) {
-            let raised = &mut *(l_param as *mut Vec<HWND>);
-            raised.push(hwnd);
+            let raised = &mut *(l_param as *mut Vec<SendHwnd>);
+            raised.push(SendHwnd(hwnd));
         }
     }
     TRUE
@@ -114,19 +119,19 @@ unsafe extern "system" fn raise_rustdesk_window(hwnd: HWND, l_param: LPARAM) -> 
 // own windows above it is what makes them both visible and hittable once the
 // hooks start letting input to them through.
 fn bring_rustdesk_windows_to_front() {
-    let mut raised: Vec<HWND> = Vec::new();
+    let mut raised: Vec<SendHwnd> = Vec::new();
     unsafe {
         EnumWindows(
             Some(raise_rustdesk_window),
-            &mut raised as *mut Vec<HWND> as LPARAM,
+            &mut raised as *mut Vec<SendHwnd> as LPARAM,
         );
     }
     *RAISED_HWND.lock().unwrap() = raised;
 }
 
 fn restore_rustdesk_windows() {
-    let raised: Vec<HWND> = RAISED_HWND.lock().unwrap().drain(..).collect();
-    for hwnd in raised {
+    let raised: Vec<SendHwnd> = RAISED_HWND.lock().unwrap().drain(..).collect();
+    for SendHwnd(hwnd) in raised {
         unsafe {
             // Best effort: the window may be gone already.
             SetWindowPos(
