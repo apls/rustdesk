@@ -245,10 +245,6 @@ impl UI {
         show_run_without_install()
     }
 
-    fn get_license(&self) -> String {
-        get_license()
-    }
-
     fn get_option(&self, key: String) -> String {
         get_option(key)
     }
@@ -624,10 +620,6 @@ impl UI {
         crate::platform::is_xfce()
     }
 
-    fn get_api_server(&self) -> String {
-        get_api_server()
-    }
-
     fn has_hwcodec(&self) -> bool {
         has_hwcodec()
     }
@@ -703,7 +695,6 @@ impl UI {
 impl sciter::EventHandler for UI {
     sciter::dispatch_script_call! {
         fn t(String);
-        fn get_api_server();
         fn is_xfce();
         fn is_custom_client();
         fn is_outgoing_only();
@@ -762,7 +753,6 @@ impl sciter::EventHandler for UI {
         fn peer_has_password(String);
         fn forget_password(String);
         fn set_peer_option(String, String, String);
-        fn get_license();
         fn test_if_valid_server(String, bool);
         fn get_sound_inputs();
         fn set_options(Value);

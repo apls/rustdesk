@@ -25,7 +25,6 @@ mod auth_2fa;
 mod trusted_devices;
 mod clipboard;
 pub mod core_main;
-mod custom_server;
 mod lang;
 mod port_forward;
 mod port_forward_mux;

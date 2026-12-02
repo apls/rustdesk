@@ -15,12 +15,11 @@ use hbb_common::{
     async_recursion::async_recursion,
     bail, base64,
     bytes::Bytes,
-    config::{self, use_ws, Config, LocalConfig, CONNECT_TIMEOUT, READ_TIMEOUT, RENDEZVOUS_PORT},
+    config::{self, use_ws, Config, LocalConfig, CONNECT_TIMEOUT, READ_TIMEOUT},
     futures_util::future::poll_fn,
     get_version_number, log,
     protobuf::{Enum, Message as _},
     rendezvous_proto::*,
-    socket_client,
     sodiumoxide::crypto::{box_, secretbox, sign},
     timeout,
     tls::{get_cached_tls_accept_invalid_cert, get_cached_tls_type, upsert_tls_cache, TlsType},
@@ -33,7 +32,7 @@ use hbb_common::{
 
 use crate::{
     hbbs_http::{create_http_client_async, get_url_for_tls},
-    ui_interface::{get_api_server as ui_get_api_server, get_option, set_option},
+    ui_interface::{get_option, set_option},
 };
 
 #[derive(Debug, Eq, PartialEq)]
@@ -55,7 +54,6 @@ pub const PLATFORM_MACOS: &str = "Mac OS";
 pub const PLATFORM_ANDROID: &str = "Android";
 
 pub const TIMER_OUT: Duration = Duration::from_secs(1);
-pub(crate) const API_LOG_INTERVAL: Duration = Duration::from_secs(600);
 pub const DEFAULT_KEEP_ALIVE: i32 = 60_000;
 
 const MIN_VER_MULTI_UI_SESSION: &str = "1.2.4";
@@ -911,304 +909,12 @@ pub fn is_setup(name: &str) -> bool {
     !config::is_disable_installation() && name.to_lowercase().ends_with("install.exe")
 }
 
-pub fn get_custom_rendezvous_server(custom: String) -> String {
-    #[cfg(windows)]
-    if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
-        if !lic.host.is_empty() {
-            return lic.host.clone();
-        }
-    }
-    if !custom.is_empty() {
-        return custom;
-    }
-    if !config::PROD_RENDEZVOUS_SERVER.read().unwrap().is_empty() {
-        return config::PROD_RENDEZVOUS_SERVER.read().unwrap().clone();
-    }
-    "".to_owned()
-}
-
-#[inline]
-pub fn get_api_server(api: String, custom: String) -> String {
-    if Config::no_register_device() {
-        return "".to_owned();
-    }
-    let mut res = get_api_server_(api, custom);
-    if res.ends_with('/') {
-        res.pop();
-    }
-    if res.starts_with("https")
-        && res.ends_with(":21114")
-        && get_builtin_option(keys::OPTION_ALLOW_HTTPS_21114) != "Y"
-    {
-        return res.replace(":21114", "");
-    }
-    res
-}
-
-fn get_api_server_(api: String, custom: String) -> String {
-    #[cfg(windows)]
-    if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
-        if !lic.api.is_empty() {
-            return lic.api.clone();
-        }
-    }
-    if !api.is_empty() {
-        return api.to_owned();
-    }
-    let s0 = get_custom_rendezvous_server(custom);
-    if !s0.is_empty() {
-        let s = crate::increase_port(&s0, -2);
-        if s == s0 {
-            let s = if hbb_common::is_ipv6_str(&s) && !s.starts_with('[') {
-                format!("[{s}]")
-            } else {
-                s
-            };
-            return format!("http://{}:{}", s, config::RENDEZVOUS_PORT - 2);
-        } else {
-            return format!("http://{}", s);
-        }
-    }
-    "https://admin.rustdesk.com".to_owned()
-}
-
-#[inline]
-pub fn is_public(url: &str) -> bool {
-    let parsed = url::Url::parse(url)
-        .ok()
-        .filter(|parsed| parsed.has_host())
-        .or_else(|| url::Url::parse(&format!("http://{url}")).ok());
-    let Some(host) = parsed.as_ref().and_then(url::Url::host_str) else {
-        return false;
-    };
-    let host = host.strip_suffix('.').unwrap_or(host);
-    host == "rustdesk.com" || host.ends_with(".rustdesk.com")
-}
-
 pub fn get_local_option(key: &str) -> String {
     let v = LocalConfig::get_option(key);
     if key == "lang" && (v == "pt" || v == "br") {
         return "pt-br".to_owned();
     }
     v
-}
-
-pub fn get_audit_server(api: String, custom: String, typ: String) -> String {
-    let url = get_api_server(api, custom);
-    if url.is_empty() || is_public(&url) {
-        return "".to_owned();
-    }
-    format!("{}/api/audit/{}", url, typ)
-}
-
-/// Check if we should use raw TCP proxy for API calls.
-/// Returns true if USE_RAW_TCP_FOR_API builtin option is "Y", WebSocket is off,
-/// and the target URL belongs to the configured non-public API host.
-#[inline]
-fn should_use_raw_tcp_for_api(url: &str) -> bool {
-    get_builtin_option(keys::OPTION_USE_RAW_TCP_FOR_API) == "Y"
-        && !use_ws()
-        && has_own_server()
-        && is_tcp_proxy_api_target(url)
-}
-
-/// Check if we can attempt raw TCP proxy fallback for this target URL.
-#[inline]
-fn can_fallback_to_raw_tcp(url: &str) -> bool {
-    !use_ws() && has_own_server() && is_tcp_proxy_api_target(url)
-}
-
-#[inline]
-fn should_use_tcp_proxy_for_api_url(url: &str, api_url: &str) -> bool {
-    if api_url.is_empty() || is_public(api_url) {
-        return false;
-    }
-
-    let target_host = url::Url::parse(url)
-        .ok()
-        .and_then(|parsed| parsed.host_str().map(|host| host.to_ascii_lowercase()));
-    let api_host = url::Url::parse(api_url)
-        .ok()
-        .and_then(|parsed| parsed.host_str().map(|host| host.to_ascii_lowercase()));
-
-    matches!((target_host, api_host), (Some(target), Some(api)) if target == api)
-}
-
-#[inline]
-fn is_tcp_proxy_api_target(url: &str) -> bool {
-    should_use_tcp_proxy_for_api_url(url, &ui_get_api_server())
-}
-
-#[inline]
-fn should_throttle_log(url: &str) -> bool {
-    url::Url::parse(url)
-        .map(|parsed| parsed.path().ends_with("/api/heartbeat"))
-        .unwrap_or(false)
-}
-
-macro_rules! api_log {
-    ($level:ident, $url:expr, $interval:expr, $($arg:tt)+) => {{
-        if should_throttle_log($url) {
-            hbb_common::throttled_log!($interval, $level, $($arg)+);
-        } else {
-            log::$level!($($arg)+);
-        }
-    }};
-}
-
-fn tcp_proxy_log_target(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .map(|parsed| {
-            let mut redacted = format!("{}://", parsed.scheme());
-            let Some(host) = parsed.host() else {
-                return "<invalid-url>".to_owned();
-            };
-            redacted.push_str(&host.to_string());
-            if let Some(port) = parsed.port() {
-                redacted.push(':');
-                redacted.push_str(&port.to_string());
-            }
-            redacted.push_str(parsed.path());
-            redacted
-        })
-        .unwrap_or_else(|| "<invalid-url>".to_owned())
-}
-
-#[inline]
-fn get_tcp_proxy_addr() -> String {
-    if !has_own_server() {
-        return String::new();
-    }
-    check_port(Config::get_rendezvous_server(), RENDEZVOUS_PORT)
-}
-
-/// Send an HTTP request via the rendezvous server's TCP proxy using protobuf.
-/// Connects with `connect_tcp` + `secure_tcp`, sends `HttpProxyRequest`,
-/// receives `HttpProxyResponse`.
-///
-/// The entire operation (connect + handshake + send + receive) is wrapped in
-/// an overall timeout of `CONNECT_TIMEOUT + READ_TIMEOUT` so that a stall at
-/// any stage cannot block the caller indefinitely.
-async fn tcp_proxy_request(
-    method: &str,
-    url: &str,
-    body: &[u8],
-    headers: Vec<HeaderEntry>,
-) -> ResultType<HttpProxyResponse> {
-    let tcp_addr = get_tcp_proxy_addr();
-    if tcp_addr.is_empty() {
-        bail!("No rendezvous server configured for TCP proxy");
-    }
-
-    let parsed = url::Url::parse(url)?;
-    let path = if let Some(query) = parsed.query() {
-        format!("{}?{}", parsed.path(), query)
-    } else {
-        parsed.path().to_string()
-    };
-
-    api_log!(
-        debug,
-        url,
-        API_LOG_INTERVAL,
-        "Sending {} {} via TCP proxy to {}",
-        method,
-        parsed.path(),
-        tcp_addr
-    );
-
-    let overall_timeout = CONNECT_TIMEOUT + READ_TIMEOUT;
-    timeout(overall_timeout, async {
-        let mut conn = socket_client::connect_tcp(&*tcp_addr, CONNECT_TIMEOUT).await?;
-        let key = crate::get_key(true).await;
-        secure_tcp_silent(&mut conn, &key).await?;
-
-        let mut req = HttpProxyRequest::new();
-        req.method = method.to_uppercase();
-        req.path = path;
-        req.headers = headers.into();
-        req.body = Bytes::from(body.to_vec());
-
-        let mut msg_out = RendezvousMessage::new();
-        msg_out.set_http_proxy_request(req);
-        conn.send(&msg_out).await?;
-
-        match conn.next().await {
-            Some(Ok(bytes)) => {
-                let msg_in = RendezvousMessage::parse_from_bytes(&bytes)?;
-                match msg_in.union {
-                    Some(rendezvous_message::Union::HttpProxyResponse(resp)) => Ok(resp),
-                    _ => bail!("Unexpected response from TCP proxy"),
-                }
-            }
-            Some(Err(e)) => bail!("TCP proxy read error: {}", e),
-            None => bail!("TCP proxy connection closed without response"),
-        }
-    })
-    .await?
-}
-
-/// Build HeaderEntry list from "Key: Value" style header string (used by post_request).
-/// If the caller supplies a Content-Type header it overrides the default `application/json`.
-fn parse_simple_header(header: &str) -> Vec<HeaderEntry> {
-    let mut entries = Vec::new();
-    let mut has_content_type = false;
-    if !header.is_empty() {
-        let tmp: Vec<&str> = header.splitn(2, ": ").collect();
-        if tmp.len() == 2 {
-            if tmp[0].eq_ignore_ascii_case("Content-Type") {
-                has_content_type = true;
-            }
-            entries.push(HeaderEntry {
-                name: tmp[0].into(),
-                value: tmp[1].into(),
-                ..Default::default()
-            });
-        }
-    }
-    if !has_content_type {
-        entries.insert(
-            0,
-            HeaderEntry {
-                name: "Content-Type".into(),
-                value: "application/json".into(),
-                ..Default::default()
-            },
-        );
-    }
-    entries
-}
-
-/// POST request via TCP proxy.
-async fn post_request_via_tcp_proxy(url: &str, body: &str, header: &str) -> ResultType<String> {
-    let headers = parse_simple_header(header);
-    let resp = tcp_proxy_request("POST", url, body.as_bytes(), headers).await?;
-    if !resp.error.is_empty() {
-        bail!("TCP proxy error: {}", resp.error);
-    }
-    Ok(String::from_utf8_lossy(&resp.body).to_string())
-}
-
-fn http_proxy_response_to_json(resp: HttpProxyResponse) -> ResultType<String> {
-    if !resp.error.is_empty() {
-        bail!("TCP proxy error: {}", resp.error);
-    }
-
-    let mut response_headers = Map::new();
-    for entry in resp.headers.iter() {
-        response_headers.insert(entry.name.to_lowercase(), json!(entry.value));
-    }
-
-    let mut result = Map::new();
-    result.insert("status_code".to_string(), json!(resp.status));
-    result.insert("headers".to_string(), Value::Object(response_headers));
-    result.insert(
-        "body".to_string(),
-        json!(String::from_utf8_lossy(&resp.body)),
-    );
-
-    serde_json::to_string(&result).map_err(|e| anyhow!("Failed to serialize response: {}", e))
 }
 
 fn parse_json_header_entries(header: &str) -> ResultType<Vec<HeaderEntry>> {
@@ -1248,133 +954,11 @@ async fn post_request_http(url: &str, body: &str, header: &str) -> ResultType<(u
     Ok((status, text))
 }
 
-/// Try `http_fn` first; on connection failure or 5xx, fall back to `tcp_fn`
-/// if the URL is eligible. 4xx responses are returned as-is.
-async fn with_tcp_proxy_fallback<HttpFut, TcpFut>(
-    url: &str,
-    method: &str,
-    http_fn: HttpFut,
-    tcp_fn: TcpFut,
-) -> ResultType<String>
-where
-    HttpFut: Future<Output = ResultType<(u16, String)>>,
-    TcpFut: Future<Output = ResultType<String>>,
-{
-    if should_use_raw_tcp_for_api(url) {
-        return tcp_fn.await;
-    }
-
-    let http_result = http_fn.await;
-    let should_fallback = match &http_result {
-        Err(_) => true,
-        Ok((status, _)) => *status >= 500,
-    };
-
-    if should_fallback && can_fallback_to_raw_tcp(url) {
-        api_log!(
-            warn,
-            url,
-            API_LOG_INTERVAL,
-            "HTTP {} to {} failed or 5xx (result: {:?}), trying TCP proxy fallback",
-            method,
-            tcp_proxy_log_target(url),
-            http_result
-                .as_ref()
-                .map(|(s, _)| *s)
-                .map_err(|e| e.to_string()),
-        );
-        match tcp_fn.await {
-            Ok(resp) => return Ok(resp),
-            Err(tcp_err) => {
-                api_log!(
-                    warn,
-                    url,
-                    API_LOG_INTERVAL,
-                    "TCP proxy fallback also failed: {:?}",
-                    tcp_err
-                );
-            }
-        }
-    }
-
-    http_result.map(|(_status, text)| text)
-}
-
-/// POST request with raw TCP proxy support.
-/// - If `USE_RAW_TCP_FOR_API` is "Y" and WS is off, goes directly through TCP proxy.
-/// - Otherwise tries HTTP first; on connection failure or 5xx status,
-///   falls back to TCP proxy if WS is off.
-/// - 4xx responses are returned as-is (server is reachable, business logic error).
-/// - If fallback also fails, returns the original HTTP result (text or error).
+/// POST request. Returns the response body text.
 pub async fn post_request(url: String, body: String, header: &str) -> ResultType<String> {
-    with_tcp_proxy_fallback(
-        &url,
-        "POST",
-        post_request_http(&url, &body, header),
-        post_request_via_tcp_proxy(&url, &body, header),
-    )
-    .await
-}
-
-/// POST request via TCP proxy, preserving the HTTP status code.
-async fn post_request_via_tcp_proxy_status(
-    url: &str,
-    body: &str,
-    header: &str,
-) -> ResultType<(u16, String)> {
-    let headers = parse_simple_header(header);
-    let resp = tcp_proxy_request("POST", url, body.as_bytes(), headers).await?;
-    if !resp.error.is_empty() {
-        bail!("TCP proxy error: {}", resp.error);
-    }
-    Ok((
-        resp.status as u16,
-        String::from_utf8_lossy(&resp.body).to_string(),
-    ))
-}
-
-/// Like `post_request`, but returns the HTTP status code so callers can tell
-/// a server-side failure from success. Same fallback rules: on connection
-/// failure or 5xx, retry once through the raw TCP proxy when eligible.
-pub async fn post_request_with_status(
-    url: String,
-    body: String,
-    header: &str,
-) -> ResultType<(u16, String)> {
-    if should_use_raw_tcp_for_api(&url) {
-        return post_request_via_tcp_proxy_status(&url, &body, header).await;
-    }
-    let http_result = post_request_http(&url, &body, header).await;
-    let should_fallback = match &http_result {
-        Err(_) => true,
-        Ok((status, _)) => *status >= 500,
-    };
-    if should_fallback && can_fallback_to_raw_tcp(&url) {
-        api_log!(
-            warn,
-            &url,
-            API_LOG_INTERVAL,
-            "HTTP POST to {} failed or 5xx (result: {:?}), trying TCP proxy fallback",
-            tcp_proxy_log_target(&url),
-            http_result
-                .as_ref()
-                .map(|(s, _)| *s)
-                .map_err(|e| e.to_string()),
-        );
-        match post_request_via_tcp_proxy_status(&url, &body, header).await {
-            Ok(resp) => return Ok(resp),
-            Err(tcp_err) => {
-                api_log!(
-                    warn,
-                    &url,
-                    API_LOG_INTERVAL,
-                    "TCP proxy fallback also failed: {:?}",
-                    tcp_err
-                );
-            }
-        }
-    }
-    http_result
+    post_request_http(&url, &body, header)
+        .await
+        .map(|(_status, text)| text)
 }
 
 #[async_recursion]
@@ -1427,10 +1011,7 @@ async fn post_request_(
             Err(e) => {
                 if (tls_type.is_none() || danger_accept_invalid_cert.is_none()) && e.is_request() {
                     if danger_accept_invalid_cert.is_none() {
-                        api_log!(
-                            warn,
-                            url,
-                            API_LOG_INTERVAL,
+                        log::warn!(
                             "HTTP request failed: {:?}, try again, danger accept invalid cert",
                             e
                         );
@@ -1445,10 +1026,7 @@ async fn post_request_(
                         )
                         .await
                     } else {
-                        api_log!(
-                            warn,
-                            url,
-                            API_LOG_INTERVAL,
+                        log::warn!(
                             "HTTP request failed: {:?}, try again with native-tls",
                             e
                         );
@@ -1624,7 +1202,8 @@ async fn http_request_http(
     Ok((status_code, json_str))
 }
 
-/// HTTP request with raw TCP proxy support.
+/// General HTTP request. Header is a JSON string of headers.
+/// Returns a JSON string with status_code, headers, body.
 #[tokio::main(flavor = "current_thread")]
 pub async fn http_request_sync(
     url: String,
@@ -1632,28 +1211,8 @@ pub async fn http_request_sync(
     body: Option<String>,
     header: String,
 ) -> ResultType<String> {
-    with_tcp_proxy_fallback(
-        &url,
-        &method,
-        http_request_http(&url, &method, body.clone(), &header),
-        http_request_via_tcp_proxy(&url, &method, body.as_deref(), &header),
-    )
-    .await
-}
-
-/// General HTTP request via TCP proxy. Header is a JSON string (used by http_request_sync).
-/// Returns a JSON string with status_code, headers, body (same format as http_request_sync).
-async fn http_request_via_tcp_proxy(
-    url: &str,
-    method: &str,
-    body: Option<&str>,
-    header: &str,
-) -> ResultType<String> {
-    let headers = parse_json_header_entries(header)?;
-    let body_bytes = body.unwrap_or("").as_bytes();
-
-    let resp = tcp_proxy_request(method, url, body_bytes, headers).await?;
-    http_proxy_response_to_json(resp)
+    let (_status, json_str) = http_request_http(&url, &method, body, &header).await?;
+    Ok(json_str)
 }
 
 #[inline]
@@ -1781,13 +1340,26 @@ pub fn decode64<T: AsRef<[u8]>>(input: T) -> Result<Vec<u8>, base64::DecodeError
     base64::decode(input)
 }
 
-pub async fn get_key(sync: bool) -> String {
-    #[cfg(windows)]
-    if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
-        if !lic.key.is_empty() {
-            return lic.key;
+/// Server-infrastructure options this fork no longer supports. Leftovers in
+/// config files (upgrades) or set via `--option` must never take effect:
+/// hbb_common still reads them raw for rendezvous/WebSocket resolution.
+pub const LEGACY_SERVER_OPTIONS: [&str; 5] = [
+    "custom-rendezvous-server",
+    "api-server",
+    "allow-websocket",
+    "force-always-relay",
+    "relay-server",
+];
+
+pub fn scrub_legacy_server_options() {
+    for key in LEGACY_SERVER_OPTIONS {
+        if !Config::get_option(key).is_empty() {
+            Config::set_option(key.to_owned(), "".to_owned());
         }
     }
+}
+
+pub async fn get_key(sync: bool) -> String {
     let mut key = if sync {
         Config::get_option("key")
     } else {
@@ -1969,10 +1541,6 @@ pub async fn secure_tcp(conn: &mut Stream, key: &str) -> ResultType<()> {
     secure_tcp_impl(conn, key, true).await
 }
 
-async fn secure_tcp_silent(conn: &mut Stream, key: &str) -> ResultType<()> {
-    secure_tcp_impl(conn, key, false).await
-}
-
 /// Like [`secure_tcp`], but returns only once the server's key exchange has actually encrypted
 /// the stream; a server that answers with anything else, or with nothing, is an error, so the
 /// caller can withhold what it was about to send instead of sending it in the clear.
@@ -2039,13 +1607,6 @@ pub fn create_symmetric_key_msg(their_pk_b: [u8; 32]) -> (Bytes, Bytes, secretbo
     let nonce = box_::Nonce([0u8; box_::NONCEBYTES]);
     let sealed_key = box_::seal(&key.0, &nonce, &their_pk_b, &out_sk_b);
     (Vec::from(our_pk_b.0).into(), sealed_key.into(), key)
-}
-
-/// Whether a server of our own is configured: the option, an embedded license host, or a PROD
-/// build. The API TCP proxy is served by that server, so without one API calls stay on HTTP.
-#[inline]
-fn has_own_server() -> bool {
-    !get_custom_rendezvous_server(get_option("custom-rendezvous-server")).is_empty()
 }
 
 pub struct ThrottledInterval {
@@ -2503,104 +2064,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn test_is_public_matches_rustdesk_root_domain() {
-        assert!(is_public("rustdesk.com/"));
-        assert!(is_public("rustdesk.com:21117"));
-        assert!(is_public("api.rustdesk.com:21117"));
-        assert!(!is_public("hello-rustdesk.com"));
-        assert!(!is_public("api.rustdesk.com.evil.test"));
-        assert!(!is_public("https://rustdesk.com@evil.test"));
-    }
-
-    #[test]
-    fn test_api_server_from_bare_ipv6_rendezvous_server() {
-        assert_eq!(
-            get_api_server_("".to_owned(), "2001:db8::1".to_owned()),
-            "http://[2001:db8::1]:21114"
-        );
-    }
-
-    #[test]
-    fn test_should_use_tcp_proxy_for_api_url() {
-        assert!(should_use_tcp_proxy_for_api_url(
-            "https://admin.example.com/api/login",
-            "https://admin.example.com"
-        ));
-        assert!(should_use_tcp_proxy_for_api_url(
-            "https://admin.example.com:21114/api/login",
-            "https://admin.example.com"
-        ));
-        assert!(!should_use_tcp_proxy_for_api_url(
-            "https://api.telegram.org/bot123/sendMessage",
-            "https://admin.example.com"
-        ));
-        assert!(!should_use_tcp_proxy_for_api_url(
-            "https://admin.rustdesk.com/api/login",
-            "https://admin.rustdesk.com"
-        ));
-        assert!(!should_use_tcp_proxy_for_api_url(
-            "https://admin.example.com/api/login",
-            "not a url"
-        ));
-        assert!(!should_use_tcp_proxy_for_api_url(
-            "not a url",
-            "https://admin.example.com"
-        ));
-    }
-
-    #[test]
-    fn test_parse_simple_header_preserves_non_content_type_header() {
-        let headers = parse_simple_header("Authorization: Bearer token");
-
-        assert!(headers.iter().any(|entry| {
-            entry.name.eq_ignore_ascii_case("Authorization")
-                && entry.value.as_str() == "Bearer token"
-        }));
-        assert_eq!(
-            headers
-                .iter()
-                .filter(|entry| entry.name.eq_ignore_ascii_case("Content-Type"))
-                .count(),
-            1
-        );
-        assert_eq!(
-            headers
-                .iter()
-                .find(|entry| entry.name.eq_ignore_ascii_case("Content-Type"))
-                .map(|entry| entry.value.as_str()),
-            Some("application/json")
-        );
-    }
-
-    #[test]
-    fn test_http_proxy_response_to_json() {
-        let mut resp = HttpProxyResponse {
-            status: 200,
-            body: br#"{"ok":true}"#.to_vec().into(),
-            ..Default::default()
-        };
-        resp.headers.push(HeaderEntry {
-            name: "Content-Type".into(),
-            value: "application/json".into(),
-            ..Default::default()
-        });
-
-        let json = http_proxy_response_to_json(resp).unwrap();
-        let value: Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(value["status_code"], 200);
-        assert_eq!(value["headers"]["content-type"], "application/json");
-        assert_eq!(value["body"], r#"{"ok":true}"#);
-
-        let err = http_proxy_response_to_json(HttpProxyResponse {
-            error: "dial failed".into(),
-            ..Default::default()
-        })
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("TCP proxy error: dial failed"));
     }
 
     /// A stand-in rendezvous server on loopback: accepts one connection and hands it to `serve`.

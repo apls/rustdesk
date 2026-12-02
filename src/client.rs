@@ -30,7 +30,7 @@ use crate::{
     create_symmetric_key_msg, decode_id_pk, decode_id_pk_dtls, get_rs_pk,
     is_keyboard_mode_supported,
     kcp_stream::KcpStream,
-    ui_interface::{get_builtin_option, resolve_avatar_url, use_texture_render},
+    ui_interface::{get_builtin_option, use_texture_render},
     ui_session_interface::{InvokeUiSession, Session},
 };
 #[cfg(feature = "unix-file-copy-paste")]
@@ -51,7 +51,7 @@ use hbb_common::{
     rendezvous_proto::*,
     sha2::{Digest, Sha256},
     socket_client::{connect_tcp, connect_tcp_local},
-    sodiumoxide::{base64, crypto::sign},
+    sodiumoxide::crypto::sign,
     timeout,
     tokio::{
         self,
@@ -1131,7 +1131,6 @@ impl VideoHandler {
 // The source of sent password
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum PasswordSource {
-    PersonalAb(Vec<u8>),
     SharedAb(String),
     Undefined,
 }
@@ -1143,17 +1142,6 @@ impl Default for PasswordSource {
 }
 
 impl PasswordSource {
-    // Whether the password is personal ab password
-    pub fn is_personal_ab(&self, password: &[u8]) -> bool {
-        if password.is_empty() {
-            return false;
-        }
-        match self {
-            PasswordSource::PersonalAb(p) => p == password,
-            _ => false,
-        }
-    }
-
     // Whether the password is shared ab password
     pub fn is_shared_ab(&self, password: &[u8], hash: &Hash) -> bool {
         if password.is_empty() {
@@ -1919,11 +1907,7 @@ impl LoginConfigHandler {
                 log::debug!("remember password of {}", self.id);
             }
         } else if !self.skips_saved_password() {
-            if self.password_source.is_personal_ab(&password) {
-                // sync personal ab password to recent automatically
-                config.password = password.clone();
-                log::debug!("save ab password of {} to recent", self.id);
-            } else if !password0.is_empty() {
+            if !password0.is_empty() {
                 config.password = Default::default();
                 log::debug!("remove password of {}", self.id);
             }
@@ -1993,7 +1977,6 @@ impl LoginConfigHandler {
             })
             .unwrap_or_default();
         }
-        avatar = resolve_avatar_url(avatar);
         let mut display_name = get_builtin_option(keys::OPTION_DISPLAY_NAME);
         if display_name.is_empty() {
             display_name =
@@ -2779,11 +2762,6 @@ pub async fn handle_hash(
             lc.write().unwrap().password_source = Default::default();
         }
     }
-    // personal ab password
-    if password.is_empty() {
-        try_get_password_from_personal_ab(lc.clone(), &mut password);
-    }
-
     if password.is_empty() {
         let p = crate::ui_interface::get_builtin_option(keys::OPTION_DEFAULT_CONNECT_PASSWORD);
         if !p.is_empty() {
@@ -2851,31 +2829,6 @@ pub async fn handle_hash(
     }
     lc.write().unwrap().hash = hash;
     true
-}
-
-#[inline]
-fn try_get_password_from_personal_ab(lc: Arc<RwLock<LoginConfigHandler>>, password: &mut Vec<u8>) {
-    let access_token = LocalConfig::get_option("access_token");
-    let ab = config::Ab::load();
-    if !access_token.is_empty() && access_token == ab.access_token {
-        let id = lc.read().unwrap().id.clone();
-        if let Some(ab) = ab.ab_entries.iter().find(|a| a.personal()) {
-            if let Some(p) = ab
-                .peers
-                .iter()
-                .find_map(|p| if p.id == id { Some(p) } else { None })
-            {
-                if let Ok(hash_password) = base64::decode(p.hash.clone(), base64::Variant::Original)
-                {
-                    if !hash_password.is_empty() {
-                        *password = hash_password.clone();
-                        lc.write().unwrap().password_source =
-                            PasswordSource::PersonalAb(hash_password);
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Send login message to peer.

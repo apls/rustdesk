@@ -112,23 +112,6 @@ pub fn get_url_for_tls<'a>(url: &'a str, proxy_conf: &'a Option<Socks5Server>) -
     url
 }
 
-pub fn create_http_client_with_url(url: &str) -> SyncClient {
-    let proxy_conf = Config::get_socks();
-    let tls_url = get_url_for_tls(url, &proxy_conf);
-    let tls_type = get_cached_tls_type(tls_url);
-    let is_tls_type_cached = tls_type.is_some();
-    let tls_type = tls_type.unwrap_or(TlsType::Rustls);
-    let tls_danger_accept_invalid_cert = get_cached_tls_accept_invalid_cert(tls_url);
-    create_http_client_with_url_(
-        url,
-        tls_url,
-        tls_type,
-        is_tls_type_cached,
-        tls_danger_accept_invalid_cert,
-        tls_danger_accept_invalid_cert,
-    )
-}
-
 pub fn create_http_client_with_url_strict(url: &str) -> ResultType<SyncClient> {
     let parsed_url = url::Url::parse(url)?;
     if parsed_url.scheme() != "https" {
@@ -263,33 +246,6 @@ pub async fn create_http_client_async_with_url(url: &str) -> AsyncClient {
         danger_accept_invalid_cert,
     )
     .await
-}
-
-pub async fn create_http_client_async_with_url_strict(url: &str) -> ResultType<AsyncClient> {
-    let parsed_url = url::Url::parse(url)?;
-    if parsed_url.scheme() != "https" {
-        bail!("Strict HTTP client requires HTTPS: {}", url);
-    }
-    let proxy_conf = Config::get_socks();
-    let tls_url = get_url_for_tls(url, &proxy_conf);
-    let cached_tls_type = get_cached_tls_type(tls_url);
-    let cached_danger_accept_invalid_cert = get_cached_tls_accept_invalid_cert(tls_url);
-    let can_reuse_cached_probe =
-        cached_tls_type.is_some() && cached_danger_accept_invalid_cert == Some(false);
-    let tls_type = if can_reuse_cached_probe {
-        cached_tls_type.unwrap_or(TlsType::Rustls)
-    } else {
-        TlsType::Rustls
-    };
-    Ok(create_http_client_async_with_url_(
-        url,
-        tls_url,
-        tls_type,
-        can_reuse_cached_probe,
-        Some(false),
-        Some(false),
-    )
-    .await)
 }
 
 #[async_recursion]
