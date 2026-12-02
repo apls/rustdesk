@@ -1,5 +1,6 @@
 use hbb_common::{allow_err, bail, lazy_static, log, ResultType};
 use std::{
+    collections::HashMap,
     io::Error,
     sync::{
         mpsc::{channel, Sender},
@@ -9,11 +10,18 @@ use std::{
 use winapi::{
     ctypes::c_int,
     shared::{
-        minwindef::{DWORD, FALSE, HMODULE, LOBYTE, LPARAM, LRESULT, UINT, WPARAM},
+        minwindef::{BOOL, DWORD, FALSE, HMODULE, LOBYTE, LPARAM, LRESULT, TRUE, UINT, WPARAM},
         ntdef::NULL,
-        windef::{HHOOK, POINT},
+        windef::{HHOOK, HWND, POINT},
+        winnt::PROCESS_QUERY_LIMITED_INFORMATION,
     },
-    um::{libloaderapi::GetModuleHandleExA, processthreadsapi::GetCurrentThreadId, winuser::*},
+    um::{
+        handleapi::CloseHandle,
+        libloaderapi::GetModuleHandleExA,
+        processthreadsapi::{GetCurrentProcessId, GetCurrentThreadId},
+        winbase::{OpenProcess, QueryFullProcessImageNameW},
+        winuser::*,
+    },
 };
 
 const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 2;
@@ -23,6 +31,115 @@ const WM_USER_EXIT_HOOK: u32 = WM_USER + 1;
 
 lazy_static::lazy_static! {
     static ref CUR_HOOK_THREAD_ID: Mutex<DWORD> = Mutex::new(0);
+    static ref RUSTDESK_PID_CACHE: Mutex<HashMap<DWORD, bool>> = Mutex::new(HashMap::new());
+    static ref RAISED_HWND: Mutex<Vec<HWND>> = Mutex::new(Vec::new());
+}
+
+const MAX_PID_CACHE: usize = 128;
+
+/// Top-level window's owner process is another copy of this same exe
+/// (main UI / cm / tray), so the window belongs to RustDesk itself.
+/// Matching by image path, not pid: the hook thread lives in the --server
+/// process while the Sciter windows are owned by separate UI processes
+/// (except portable mode, where they share one process).
+fn is_rustdesk_window(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    let mut pid: DWORD = 0;
+    unsafe {
+        let root = GetAncestor(hwnd, GA_ROOT);
+        if root.is_null() {
+            return false;
+        }
+        if GetWindowThreadProcessId(root, &mut pid) == 0 || pid == 0 {
+            return false;
+        }
+        if pid == GetCurrentProcessId() {
+            return true;
+        }
+    }
+    if let Some(known) = RUSTDESK_PID_CACHE.lock().unwrap().get(&pid) {
+        return *known;
+    }
+    let is_rustdesk = is_current_exe_process(pid);
+    let mut cache = RUSTDESK_PID_CACHE.lock().unwrap();
+    if cache.len() >= MAX_PID_CACHE {
+        cache.clear();
+    }
+    cache.insert(pid, is_rustdesk);
+    is_rustdesk
+}
+
+fn is_current_exe_process(pid: DWORD) -> bool {
+    let Ok(self_path) = std::env::current_exe() else {
+        return false;
+    };
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as DWORD;
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 {
+            return false;
+        }
+    }
+    let other = String::from_utf16_lossy(&buf[..len as usize]);
+    other.eq_ignore_ascii_case(self_path.to_string_lossy().as_ref())
+}
+
+unsafe extern "system" fn raise_rustdesk_window(hwnd: HWND, l_param: LPARAM) -> BOOL {
+    if FALSE != IsWindowVisible(hwnd) && is_rustdesk_window(hwnd) {
+        if FALSE != SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        ) {
+            let raised = &mut *(l_param as *mut Vec<HWND>);
+            raised.push(hwnd);
+        }
+    }
+    TRUE
+}
+
+// The privacy overlay is topmost and click-transparent, so lifting RustDesk's
+// own windows above it is what makes them both visible and hittable once the
+// hooks start letting input to them through.
+fn bring_rustdesk_windows_to_front() {
+    let mut raised: Vec<HWND> = Vec::new();
+    unsafe {
+        EnumWindows(
+            Some(raise_rustdesk_window),
+            &mut raised as *mut Vec<HWND> as LPARAM,
+        );
+    }
+    *RAISED_HWND.lock().unwrap() = raised;
+}
+
+fn restore_rustdesk_windows() {
+    let raised: Vec<HWND> = RAISED_HWND.lock().unwrap().drain(..).collect();
+    for hwnd in raised {
+        unsafe {
+            // Best effort: the window may be gone already.
+            SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
 }
 
 fn do_hook(tx: Sender<String>) -> ResultType<(HHOOK, HHOOK)> {
@@ -161,6 +278,7 @@ pub fn hook() -> ResultType<()> {
     match rx.recv() {
         Ok(msg) => {
             if msg == "" {
+                bring_rustdesk_windows_to_front();
                 Ok(())
             } else {
                 bail!(msg)
@@ -173,6 +291,7 @@ pub fn hook() -> ResultType<()> {
 }
 
 pub fn unhook() -> ResultType<()> {
+    restore_rustdesk_windows();
     unsafe {
         let cur_hook_thread_id = CUR_HOOK_THREAD_ID.lock().unwrap();
         if *cur_hook_thread_id != 0 {
@@ -209,10 +328,16 @@ pub extern "system" fn privacy_mode_hook_keyboard(
                 return 1;
             }
 
+            // Keys reach RustDesk's own UI when it is the foreground window,
+            // so mstsc / local users can operate it during the session.
+            // Alt stays suppressed and Ctrl+P below keeps working everywhere.
+            let rustdesk_ui_foreground = is_rustdesk_window(GetForegroundWindow());
+
             match w_param2 {
                 WM_KEYDOWN => {
                     // Disable all keys other than P and Ctrl.
-                    if ![80, 162, 163].contains(&(*ks).vkCode) {
+                    if ![80, 162, 163].contains(&(*ks).vkCode) && !rustdesk_ui_foreground
+                    {
                         return 1;
                     }
 
@@ -258,7 +383,14 @@ pub extern "system" fn privacy_mode_hook_mouse(
     let ms = l_param as PMOUSEHOOKSTRUCT;
     unsafe {
         if (*ms).dwExtraInfo != enigo::ENIGO_INPUT_EXTRA_VALUE {
-            return 1;
+            // Clicks/moves over RustDesk's own windows pass through so the
+            // mstsc / local user can operate the app during a session; the
+            // privacy overlay is WS_EX_TRANSPARENT, so WindowFromPoint sees
+            // the real window underneath it.
+            let under = WindowFromPoint((*ms).pt);
+            if !is_rustdesk_window(under) {
+                return 1;
+            }
         }
     }
     unsafe { CallNextHookEx(NULL as _, code, w_param, l_param) }
