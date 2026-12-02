@@ -1,0 +1,24 @@
+name: Manual build (publish release 2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload-tag:
+        description: "Tag for the published prerelease"
+        type: string
+        default: "nightly"
+  # Same run without needing the Actions dispatch permission: push this
+  # branch to start a publish build of master.
+  push:
+    branches: ["release-build"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      upload-artifact: true
+      upload-tag: ${{ inputs.upload-tag || 'nightly' }}
+    secrets: inherit
