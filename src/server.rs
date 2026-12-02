@@ -470,10 +470,11 @@ fn get_direct_port() -> i32 {
 /// Whether the direct TCP listener is meant to be up. One predicate for the listener loop and
 /// for the "online" the tray and id panel report, so the two cannot drift apart.
 pub fn direct_server_enabled() -> bool {
-    option2bool(
-        base::config::keys::OPTION_DIRECT_SERVER,
-        &Config::get_option(base::config::keys::OPTION_DIRECT_SERVER),
-    ) && !option2bool("stop-service", &Config::get_option("stop-service"))
+    // hbb_common's option2bool treats "direct-server" as opt-in (== "Y");
+    // this fork is direct-connection-only, so an unset option means on.
+    let v = Config::get_option(base::config::keys::OPTION_DIRECT_SERVER);
+    let on = if v.is_empty() { true } else { v == "Y" };
+    on && !option2bool("stop-service", &Config::get_option("stop-service"))
 }
 
 async fn direct_server(server: ServerPtr) {
