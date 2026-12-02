@@ -488,7 +488,9 @@ class MyIdMenu: Reactor.Component {
                 el.attributes.toggleClass("selected", enabled);
                 el.attributes.toggleClass("line-through", !enabled);
             } else if (id.indexOf("allow-") == 0) {
-                var enabled = handler.get_option(id) == "Y";
+                var enabled = id == "allow-remote-config-modification"
+                    ? handler.get_option(id) != "N"
+                    : handler.get_option(id) == "Y";
                 el.attributes.toggleClass("selected", enabled);
                 el.attributes.toggleClass("line-through", !enabled);
             } else if (id == "whitelist") {
@@ -525,7 +527,11 @@ class MyIdMenu: Reactor.Component {
             handler.set_option(me.id, handler.get_option(me.id) == "N" ? default_option_yes : "N");
         }
         if (me.id && me.id.indexOf("allow-") == 0) {
-            handler.set_option(me.id, handler.get_option(me.id) == "Y" ? default_option_no : "Y");
+            if (me.id == "allow-remote-config-modification") {
+                handler.set_option(me.id, handler.get_option(me.id) != "N" ? "N" : "Y");
+            } else {
+                handler.set_option(me.id, handler.get_option(me.id) == "Y" ? default_option_no : "Y");
+            }
         }
         if (me.id == "whitelist") {
             open_whitelist_dialog();
@@ -1380,7 +1386,9 @@ function check_if_overlay() {
     } else if (is_enabled_by_control_permissions == "false") {
         enabled = false;
     } else {
-        enabled = handler.get_option('allow-remote-config-modification') == 'Y';
+        // This fork exists to be operated remotely: unset means the peer may
+        // touch the UI, and the overlay only guards machines that set 'N'.
+        enabled = handler.get_option('allow-remote-config-modification') != 'N';
     }
     if (!enabled) {
         var time0 = getTime();
