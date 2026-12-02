@@ -1,0 +1,17 @@
+name: Manual build via release event
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: ${{ github.event.release.tag_name == 'p2p-build' }}
+    uses: ./.github/workflows/build.yml
+    with:
+      upload-artifact: true
+      upload-tag: nightly
+    secrets: inherit
