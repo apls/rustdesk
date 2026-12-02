@@ -404,10 +404,6 @@ div.remote-session svg#menu {
     font-weight: bold;
     font-size: 1em;
     margin-top: 1em;
-    border-color: white;
-    border: 1px;
-    background: none;
-    color: white;
 }
 
 svg#refresh-password {
