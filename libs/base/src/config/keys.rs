@@ -19,6 +19,7 @@ pub const OPTION_PRIVACY_MODE: &str = "privacy_mode";
 pub const OPTION_REG_RECOVERY: &str = "reg_recovery";
 pub const OPTION_TOUCH_MODE: &str = "touch-mode";
 pub const OPTION_SYNC_INIT_CLIPBOARD: &str = "sync-init-clipboard";
+pub const OPTION_ALLOW_D3D_RENDER: &str = "allow-d3d-render";
 pub const OPTION_ENABLE_CHECK_UPDATE: &str = "enable-check-update";
 pub const OPTION_ALLOW_AUTO_UPDATE: &str = "allow-auto-update";
 pub const OPTION_ENABLE_KEYBOARD: &str = "enable-keyboard";
@@ -60,6 +61,7 @@ pub const OPTION_ENABLE_DIRECTX_CAPTURE: &str = "enable-directx-capture";
 pub const OPTION_ENABLE_TRUSTED_DEVICES: &str = "enable-trusted-devices";
 pub const OPTION_TRUSTED_DEVICE_EXPIRATION: &str = "trusted-device-expiration-days";
 pub const OPTION_ALLOW_DRM_CAPTURE: &str = "allow-drm-capture";
+pub const OPTION_AV1_TEST: &str = "av1-test";
 /// Maximum number of files allowed during a single file transfer request.
 ///
 /// Key: `file-transfer-max-files`.
@@ -150,6 +152,7 @@ pub const KEYS_DISPLAY_SETTINGS: &[&str] = &[
 // DEFAULT_LOCAL_SETTINGS, OVERWRITE_LOCAL_SETTINGS
 pub const KEYS_LOCAL_SETTINGS: &[&str] = &[
     OPTION_LANGUAGE,
+    OPTION_ALLOW_D3D_RENDER,
     // Client-side: keep client system awake during outgoing sessions (General setting)
     OPTION_KEEP_AWAKE_DURING_OUTGOING_SESSIONS,
     OPTION_PRE_ELEVATE_SERVICE,
