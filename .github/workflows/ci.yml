@@ -191,11 +191,13 @@ jobs:
         save-if: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
-      uses: actions-rs/cargo@844f36862e911db73fe0815f00a4a2602c279505 # v1
-      with:
-        use-cross: ${{ matrix.job.use-cross }}
-        command: build
-        args: --locked --target=${{ matrix.job.target }}
+      shell: bash
+      run: |
+        if cargo build --locked --target=${{ matrix.job.target }} 2>&1 | tee build.log; then
+          exit 0
+        fi
+        grep -E "^error" build.log | head -40 | sed -e "s/%/%25/g" -e "s/^/::error::/"
+        exit 1
 
     - name: clean
       shell: bash

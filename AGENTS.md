@@ -15,7 +15,7 @@
 * `libs/base/src/config/keys.rs` the single import path for all options
 
 ### Key Components
-- **Remote Desktop Protocol**: Custom protocol implemented in `src/rendezvous_mediator.rs` for communicating with rustdesk-server
+- **Remote Desktop Protocol**: Custom protocol carried over the P2P connection, implemented in `src/client.rs` and `libs/base` (`message_proto`)
 - **Screen Capture**: Platform-specific screen capture in `libs/scrap/`
 - **Input Handling**: Cross-platform input simulation in `libs/enigo/`
 - **Audio/Video Services**: Real-time audio/video streaming in `src/server/`
