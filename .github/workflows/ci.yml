@@ -193,12 +193,15 @@ jobs:
     - name: Build
       shell: bash
       run: |
-        set -o pipefail
-        cargo build --locked --target=${{ matrix.job.target }} 2>&1 | tee build.log || {
-          { grep -E "^(error|warning: unused)" build.log | tail -6; tail -30 build.log; } |
-            awk '{ gsub(/%/, "%25"); printf "::error::%s\n", substr($0, 1, 210) }'
-          exit 1
-        }
+        set +o errexit
+        cargo build --locked --target=${{ matrix.job.target }} 2>&1 | tee build.log
+        rc=${PIPESTATUS[0]}
+        echo "::warning::cargo rc=$rc logsize=$(wc -c < build.log) lines=$(wc -l < build.log)"
+        if [ "$rc" -ne 0 ]; then
+          head -20 build.log | awk '{ gsub(/%/, "%25"); printf "::error::HEAD %s\n", substr($0, 1, 200) }'
+          tail -30 build.log | awk '{ gsub(/%/, "%25"); printf "::error::TAIL %s\n", substr($0, 1, 200) }'
+          exit "$rc"
+        fi
 
     - name: clean
       shell: bash
