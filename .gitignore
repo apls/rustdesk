@@ -53,4 +53,4 @@ vcpkg_installed
 # workbuddy tool state
 .workbuddy/
 
-build.log
+cargo-build.log
