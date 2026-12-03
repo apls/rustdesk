@@ -193,11 +193,12 @@ jobs:
     - name: Build
       shell: bash
       run: |
-        if cargo build --locked --target=${{ matrix.job.target }} 2>&1 | tee build.log; then
-          exit 0
-        fi
-        grep -E "^error" build.log | head -40 | sed -e "s/%/%25/g" -e "s/^/::error::/"
-        exit 1
+        set -o pipefail
+        cargo build --locked --target=${{ matrix.job.target }} 2>&1 | tee build.log || {
+          { grep -E "^(error|warning: unused)" build.log | tail -6; tail -30 build.log; } |
+            awk '{ gsub(/%/, "%25"); printf "::error::%s\n", substr($0, 1, 210) }'
+          exit 1
+        }
 
     - name: clean
       shell: bash
