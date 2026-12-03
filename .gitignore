@@ -49,3 +49,6 @@ vcpkg_installed
 /third_party/libdrmtap/
 # Local git worktrees
 .worktrees/
+
+# workbuddy tool state
+.workbuddy/
