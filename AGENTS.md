@@ -23,7 +23,9 @@
 
 `hbb_common` lives in-tree at `libs/hbb_common` (vendored from the
 server-shared repo, so think about the server side before changing it, but the
-change lands in this repo). Put client-only code in `libs/base` instead; it is a
+change lands in this repo). Its `[patch.crates-io]` section only takes effect
+when the crate is built standalone; the workspace root's `[patch]` is what
+governs the app build. Put client-only code in `libs/base` instead; it is a
 normal workspace member. `base::config::keys` re-exports the handful of keys
 `hbb_common` still reads, so callers get the whole set from that one path.
 
