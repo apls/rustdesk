@@ -176,13 +176,7 @@ pub trait InvokeUiCM: Send + Clone + 'static + Sized {
 
     fn new_message(&self, id: i32, text: String);
 
-    fn change_theme(&self, dark: String);
-
-    fn change_language(&self);
-
     fn show_elevation(&self, show: bool);
-
-    fn update_voice_call_state(&self, client: &Client);
 
     fn file_transfer_log(&self, action: &str, log: &str);
 }
@@ -295,7 +289,6 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
             client.incoming_voice_call = false;
             client.in_voice_call = true;
-            self.ui_handler.update_voice_call_state(client);
         }
     }
 
@@ -303,7 +296,6 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
             client.incoming_voice_call = true;
             client.in_voice_call = false;
-            self.ui_handler.update_voice_call_state(client);
         }
     }
 
@@ -311,7 +303,6 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
             client.incoming_voice_call = false;
             client.in_voice_call = false;
-            self.ui_handler.update_voice_call_state(client);
         }
     }
 }
@@ -399,7 +390,6 @@ pub fn get_clients_length() -> usize {
 
 impl<T: InvokeUiCM> IpcTaskRunner<T> {
     async fn run(&mut self) {
-        use hbb_common::config::LocalConfig;
         use hbb_common::tokio::time::{self, Duration, Instant};
 
         const MILLI5: Duration = Duration::from_millis(5);
@@ -567,13 +557,6 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                     {
                                         self.file_transfer_enabled_peer = _enabled;
                                     }
-                                }
-                                Data::Theme(dark) => {
-                                    self.cm.change_theme(dark);
-                                }
-                                Data::Language(lang) => {
-                                    LocalConfig::set_option("lang".to_owned(), lang);
-                                    self.cm.change_language();
                                 }
                                 Data::DataPortableService(ipc::DataPortableService::CmShowElevation(show)) => {
                                     self.cm.show_elevation(show);

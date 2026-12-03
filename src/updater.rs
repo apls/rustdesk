@@ -60,19 +60,6 @@ pub fn start_auto_update() {
     let _sender = TX_MSG.lock().unwrap();
 }
 
-#[allow(dead_code)]
-pub fn manually_check_update() -> ResultType<()> {
-    let sender = TX_MSG.lock().unwrap();
-    sender.send(UpdateMsg::CheckUpdate)?;
-    Ok(())
-}
-
-#[allow(dead_code)]
-pub fn stop_auto_update() {
-    let sender = TX_MSG.lock().unwrap();
-    sender.send(UpdateMsg::Exit).unwrap_or_default();
-}
-
 #[inline]
 /// Returns true when there are no active incoming or outgoing connections.
 /// Used to avoid updating while a remote session is in progress.

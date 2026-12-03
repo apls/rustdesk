@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     iter::FromIterator,
     sync::{Arc, Mutex},
 };
@@ -19,9 +18,6 @@ mod cm;
 #[cfg(feature = "inline")]
 pub mod inline;
 pub mod remote;
-
-#[allow(dead_code)]
-type Status = (i32, bool, i64, String);
 
 lazy_static::lazy_static! {
     // stupid workaround for https://sciter.com/forums/topic/crash-on-latest-tis-mac-sdk-sometimes/
@@ -289,26 +285,8 @@ impl UI {
         hbb_common::config::is_disable_settings()
     }
 
-    pub fn is_disable_account(&self) -> bool {
-        hbb_common::config::is_disable_account()
-    }
-
     pub fn is_disable_installation(&self) -> bool {
         hbb_common::config::is_disable_installation()
-    }
-
-    pub fn is_disable_ab(&self) -> bool {
-        hbb_common::config::is_disable_ab()
-    }
-
-    fn get_options(&self) -> Value {
-        let hashmap: HashMap<String, String> =
-            serde_json::from_str(&get_options()).unwrap_or_default();
-        let mut m = Value::map();
-        for (k, v) in hashmap {
-            m.set_item(k, v);
-        }
-        m
     }
 
     fn test_if_valid_server(&self, host: String, test_with_proxy: bool) -> String {
@@ -317,20 +295,6 @@ impl UI {
 
     fn get_sound_inputs(&self) -> Value {
         Value::from_iter(get_sound_inputs())
-    }
-
-    fn set_options(&self, v: Value) {
-        let mut m = HashMap::new();
-        for (k, v) in v.items() {
-            if let Some(k) = k.as_string() {
-                if let Some(v) = v.as_string() {
-                    if !v.is_empty() {
-                        m.insert(k, v);
-                    }
-                }
-            }
-        }
-        set_options(m);
     }
 
     fn set_option(&self, key: String, value: String) {
@@ -360,17 +324,6 @@ impl UI {
     fn get_supported_privacy_mode_impls(&self) -> String {
         serde_json::to_string(&crate::privacy_mode::get_supported_privacy_mode_impl())
             .unwrap_or_default()
-    }
-
-    fn is_root(&self) -> bool {
-        is_root()
-    }
-
-    fn is_release(&self) -> bool {
-        #[cfg(not(debug_assertions))]
-        return true;
-        #[cfg(debug_assertions)]
-        return false;
     }
 
     fn is_share_rdp(&self) -> bool {
@@ -523,27 +476,6 @@ impl UI {
         get_app_name()
     }
 
-    fn get_software_ext(&self) -> String {
-        #[cfg(windows)]
-        let p = "exe";
-        #[cfg(target_os = "linux")]
-        let p = "deb";
-        p.to_owned()
-    }
-
-    fn get_software_store_path(&self) -> String {
-        let mut p = std::env::temp_dir();
-        let name = crate::SOFTWARE_UPDATE_URL
-            .lock()
-            .unwrap()
-            .split("/")
-            .last()
-            .map(|x| x.to_owned())
-            .unwrap_or(crate::get_app_name());
-        p.push(name);
-        format!("{}.{}", p.to_string_lossy(), self.get_software_ext())
-    }
-
     fn create_shortcut(&self, _id: String) {
         #[cfg(windows)]
         create_shortcut(_id)
@@ -570,10 +502,6 @@ impl UI {
         serde_json::to_string(&get_lan_peers()).unwrap_or_default()
     }
 
-    fn get_uuid(&self) -> String {
-        get_uuid()
-    }
-
     fn open_url(&self, url: String) {
         #[cfg(windows)]
         let p = "explorer";
@@ -592,24 +520,12 @@ impl UI {
         change_id_shared(id, old_id);
     }
 
-    fn http_request(&self, url: String, method: String, body: Option<String>, header: String) {
-        http_request(url, method, body, header)
-    }
-
-    fn post_request(&self, url: String, body: String, header: String) {
-        post_request(url, body, header)
-    }
-
     fn is_ok_change_id(&self) -> bool {
         hbb_common::machine_uid::get().is_ok()
     }
 
     fn get_async_job_status(&self) -> String {
         get_async_job_status()
-    }
-
-    fn get_http_status(&self, url: String) -> Option<String> {
-        get_async_http_status(url)
     }
 
     fn t(&self, name: String) -> String {
@@ -636,10 +552,6 @@ impl UI {
         video_save_directory(root)
     }
 
-    fn get_login_device_info(&self) -> String {
-        get_login_device_info_json()
-    }
-
     fn support_remove_wallpaper(&self) -> bool {
         support_remove_wallpaper()
     }
@@ -654,10 +566,6 @@ impl UI {
 
     pub fn verify2fa(&self, code: String) -> bool {
         verify2fa(code)
-    }
-
-    fn verify_login(&self, raw: String, id: String) -> bool {
-        crate::verify_login(&raw, &id)
     }
 
     fn generate_2fa_img_src(&self, data: String) -> String {
@@ -700,9 +608,7 @@ impl sciter::EventHandler for UI {
         fn is_outgoing_only();
         fn is_incoming_only();
         fn is_disable_settings();
-        fn is_disable_account();
         fn is_disable_installation();
-        fn is_disable_ab();
         fn get_id();
         fn temporary_password();
         fn update_temporary_password();
@@ -729,8 +635,6 @@ impl sciter::EventHandler for UI {
         fn install_me(String, String);
         fn is_installed();
         fn get_supported_privacy_mode_impls();
-        fn is_root();
-        fn is_release();
         fn set_socks(String, String, String);
         fn get_socks();
         fn is_share_rdp();
@@ -745,7 +649,6 @@ impl sciter::EventHandler for UI {
         fn get_error();
         fn is_login_wayland();
         fn current_is_wayland();
-        fn get_options();
         fn get_option(String);
         fn get_local_option(String);
         fn set_local_option(String, String);
@@ -755,7 +658,6 @@ impl sciter::EventHandler for UI {
         fn set_peer_option(String, String, String);
         fn test_if_valid_server(String, bool);
         fn get_sound_inputs();
-        fn set_options(Value);
         fn set_option(String, String);
         fn get_software_update_url();
         fn get_new_version();
@@ -765,29 +667,23 @@ impl sciter::EventHandler for UI {
         fn show_run_without_install();
         fn run_without_install();
         fn get_app_name();
-        fn get_software_store_path();
-        fn get_software_ext();
         fn open_url(String);
         fn change_id(String);
         fn get_async_job_status();
-        fn post_request(String, String, String);
         fn is_ok_change_id();
         fn create_shortcut(String);
         fn discover();
         fn get_lan_peers();
-        fn get_uuid();
         fn has_hwcodec();
         fn has_vram();
         fn get_langs();
         fn video_save_directory(bool);
-        fn get_login_device_info();
         fn support_remove_wallpaper();
         fn has_valid_2fa();
         fn generate2fa();
         fn generate_2fa_img_src(String);
         fn verify2fa(String);
         fn check_hwcodec();
-        fn verify_login(String, String);
         fn is_option_fixed(String);
         fn get_builtin_option(String);
         fn is_remote_modify_enabled_by_control_permissions();

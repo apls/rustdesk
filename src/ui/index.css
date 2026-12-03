@@ -34,19 +34,6 @@ body {
     position: relative;
 }
 
-#ab .left-pane {
-    border-radius: 1em;
-    padding: 1em;
-}
-
-#ab .right-pane {
-    background: none;
-}
-
-#ab .right-content {
-    overflow: unset;
-}
-
 .left-pane > div:nth-child(1) {
     border-spacing: 1em;
     padding: 20px;
@@ -378,17 +365,13 @@ div.trust-me > div:nth-child(5) {
     text-align: center;
 }
 
-div#myid, div#tags-label {
+div#myid {
     position: relative;
 }
 
-div#myid svg#menu, div#tags-label svg#menu {
+div#myid svg#menu {
     position: absolute;
     right: -1em;
-}
-
-div#tags-label svg#menu:hover {
-    background-color: #ddd;
 }
 
 div.remote-session svg#menu {

@@ -1250,18 +1250,6 @@ impl<T: InvokeUiSession> Session<T> {
         self.send(Data::Message(msg));
     }
 
-    #[inline]
-    pub fn request_voice_call(&self) {
-        #[cfg(target_os = "linux")]
-        std::thread::spawn(crate::ipc::start_pa);
-        self.send(Data::NewVoiceCall);
-    }
-
-    #[inline]
-    pub fn close_voice_call(&self) {
-        self.send(Data::CloseVoiceCall);
-    }
-
     pub fn send_selected_session_id(&self, sid: String) {
         if let Ok(sid) = sid.parse::<u32>() {
             self.lc.write().unwrap().selected_windows_session_id = Some(sid);
@@ -1299,22 +1287,6 @@ impl<T: InvokeUiSession> Session<T> {
         } else {
             log::error!("selected invalid sid: {}", sid);
         }
-    }
-
-    #[inline]
-    pub fn request_init_msgs(&self, display: usize) {
-        self.send_message_query(display);
-    }
-
-    fn send_message_query(&self, display: usize) {
-        let mut misc = Misc::new();
-        misc.set_message_query(MessageQuery {
-            switch_display: display as _,
-            ..Default::default()
-        });
-        let mut msg = Message::new();
-        msg.set_misc(misc);
-        self.send(Data::Message(msg));
     }
 
     pub fn get_conn_token(&self) -> Option<String> {
@@ -1383,10 +1355,6 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn cancel_msgbox(&self, tag: &str);
     fn switch_back(&self, id: &str);
     fn portable_service_running(&self, running: bool);
-    fn on_voice_call_started(&self);
-    fn on_voice_call_closed(&self, reason: &str);
-    fn on_voice_call_waiting(&self);
-    fn on_voice_call_incoming(&self);
     fn get_rgba(&self, display: usize) -> *const u8;
     fn next_rgba(&self, display: usize);
     fn set_multiple_windows_session(&self, sessions: Vec<WindowsSession>);

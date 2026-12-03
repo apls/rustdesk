@@ -97,8 +97,6 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-// IPC actions here.
-pub const IPC_ACTION_CLOSE: &str = "close";
 #[cfg(target_os = "windows")]
 const PORTABLE_SERVICE_IPC_HANDSHAKE_TIMEOUT_MS: u64 = 3_000;
 #[cfg(target_os = "windows")]
@@ -361,7 +359,6 @@ pub enum Data {
         name: String,
         enabled: bool,
     },
-    SystemInfo(Option<String>),
     ClickTime(i64),
     MouseMoveTime(i64),
     Authorize,
@@ -372,7 +369,6 @@ pub enum Data {
     OnlineStatus(Option<(i64, bool)>),
     Config((String, Option<String>)),
     Options(Option<HashMap<String, String>>),
-    ConfirmedKey(Option<(Vec<u8>, Vec<u8>)>),
     RawMessage(Vec<u8>),
     Socks(Option<config::Socks5Server>),
     FS(FS),
@@ -388,8 +384,6 @@ pub enum Data {
     KeyboardResponse(DataKeyboardResponse),
     Mouse(DataMouse),
     Control(DataControl),
-    Theme(String),
-    Language(String),
     Empty,
     Disconnected,
     DataPortableService(DataPortableService),
@@ -808,15 +802,6 @@ impl Drop for CheckIfRestart {
 
 async fn handle(data: Data, stream: &mut Connection) {
     match data {
-        Data::SystemInfo(_) => {
-            let info = format!(
-                "log_path: {}, config: {}, username: {}",
-                Config::log_path().to_str().unwrap_or(""),
-                Config::file().to_str().unwrap_or(""),
-                crate::username(),
-            );
-            allow_err!(stream.send(&Data::SystemInfo(Some(info))).await);
-        }
         Data::ClickTime(_) => {
             let t = crate::server::CLICK_TIME.load(Ordering::SeqCst);
             allow_err!(stream.send(&Data::ClickTime(t)).await);
@@ -862,14 +847,6 @@ async fn handle(data: Data, stream: &mut Connection) {
             };
             let confirmed = Config::get_key_confirmed();
             allow_err!(stream.send(&Data::OnlineStatus(Some((x, confirmed)))).await);
-        }
-        Data::ConfirmedKey(None) => {
-            let out = if Config::get_key_confirmed() {
-                Some(Config::get_key_pair())
-            } else {
-                None
-            };
-            allow_err!(stream.send(&Data::ConfirmedKey(out)).await);
         }
         Data::Socks(s) => match s {
             None => {
@@ -1439,17 +1416,6 @@ pub async fn connect(ms_timeout: u64, postfix: &str) -> ResultType<ConnectionTmp
 }
 
 #[cfg(target_os = "linux")]
-pub async fn connect_for_uid(
-    ms_timeout: u64,
-    uid: u32,
-    postfix: &str,
-) -> ResultType<ConnectionTmpl<ConnClient>> {
-    let path = Config::ipc_path_for_uid(uid, postfix);
-    let conn = connect_with_path(ms_timeout, &path).await?;
-    Ok(conn)
-}
-
-#[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 pub async fn start_pa() {
     use crate::audio_service::AUDIO_DATA_SIZE_U8;
@@ -1660,11 +1626,6 @@ pub async fn set_config_async(name: &str, value: String) -> ResultType<()> {
     set_data_async(&Data::Config((name.to_owned(), Some(value)))).await
 }
 
-#[tokio::main(flavor = "current_thread")]
-pub async fn set_data(data: &Data) -> ResultType<()> {
-    set_data_async(data).await
-}
-
 async fn set_data_async(data: &Data) -> ResultType<()> {
     const TIMEOUT_MS: u64 = 1_000;
     let mut c = connect(TIMEOUT_MS, "").await?;
@@ -1718,14 +1679,6 @@ pub fn is_permanent_password_set() -> bool {
         }
     }
     log::warn!("Failed to query permanent password state from daemon");
-    false
-}
-
-pub fn is_permanent_password_preset() -> bool {
-    if let Ok(Some(v)) = get_config("permanent-password-is-preset") {
-        let v = v.trim();
-        return v == "Y";
-    }
     false
 }
 
@@ -1945,9 +1898,6 @@ pub async fn set_socks(value: config::Socks5Server) -> ResultType<()> {
     set_data_async(&Data::Socks(Some(value))).await
 }
 
-pub fn get_proxy_status() -> bool {
-    Config::get_socks().is_some()
-}
 #[tokio::main(flavor = "current_thread")]
 pub async fn send_url_scheme(url: String) -> ResultType<()> {
     connect(1_000, "_url")
@@ -1955,14 +1905,6 @@ pub async fn send_url_scheme(url: String) -> ResultType<()> {
         .send(&Data::UrlLink(url))
         .await?;
     Ok(())
-}
-
-// Emit `close` events to ipc.
-pub fn close_all_instances() -> ResultType<bool> {
-    match crate::ipc::send_url_scheme(IPC_ACTION_CLOSE.to_owned()) {
-        Ok(_) => Ok(true),
-        Err(err) => Err(err),
-    }
 }
 
 #[cfg(windows)]
@@ -2068,21 +2010,6 @@ pub async fn hwcodec_process() {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-pub async fn get_wayland_screencast_restore_token(key: String) -> ResultType<String> {
-    let v = handle_wayland_screencast_restore_token(key, "get".to_owned()).await?;
-    Ok(v.unwrap_or_default())
-}
-
-#[tokio::main(flavor = "current_thread")]
-pub async fn clear_wayland_screencast_restore_token(key: String) -> ResultType<bool> {
-    if let Some(v) = handle_wayland_screencast_restore_token(key, "clear".to_owned()).await? {
-        return Ok(v.is_empty());
-    }
-    return Ok(false);
-}
-
-
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 pub async fn get_terminal_session_count() -> ResultType<usize> {
@@ -2156,31 +2083,6 @@ pub async fn get_terminal_session_count() -> ResultType<usize> {
     } else {
         Ok(0)
     }
-}
-
-async fn handle_wayland_screencast_restore_token(
-    key: String,
-    value: String,
-) -> ResultType<Option<String>> {
-    let ms_timeout = 1_000;
-    let mut c = connect(ms_timeout, "").await?;
-    c.send(&Data::WaylandScreencastRestoreToken((key, value)))
-        .await?;
-    if let Some(Data::WaylandScreencastRestoreToken((_key, v))) = c.next_timeout(ms_timeout).await?
-    {
-        return Ok(Some(v));
-    }
-    return Ok(None);
-}
-
-#[tokio::main(flavor = "current_thread")]
-pub async fn set_install_option(k: String, v: String) -> ResultType<()> {
-    if let Ok(mut c) = connect(1000, "").await {
-        c.send(&&Data::InstallOption(Some((k, v)))).await?;
-        // do not put below before connect, because we need to check should_exit
-        c.next_timeout(1000).await.ok();
-    }
-    Ok(())
 }
 
 #[cfg(test)]

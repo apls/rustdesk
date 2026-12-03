@@ -1170,13 +1170,10 @@ impl<T: InvokeUiSession> Remote<T> {
                         .unwrap_or(NonZeroI64::new(get_time()).unwrap()),
                 );
                 allow_err!(peer.send(&msg).await);
-                self.handler.on_voice_call_waiting();
             }
             Data::CloseVoiceCall => {
                 self.stop_voice_call();
                 let msg = new_voice_call_request(false);
-                self.handler
-                    .on_voice_call_closed("Closed manually by the peer");
                 allow_err!(peer.send(&msg).await);
             }
             Data::ResetDecoder(display) => match display {
@@ -2178,7 +2175,6 @@ impl<T: InvokeUiSession> Remote<T> {
                         log::debug!("The remote has requested to close the voice call");
                         if let Some(sender) = self.stop_voice_call_sender.take() {
                             allow_err!(sender.send(()));
-                            self.handler.on_voice_call_closed("");
                         }
                     }
                 }
@@ -2190,11 +2186,9 @@ impl<T: InvokeUiSession> Remote<T> {
                         } else {
                             if response.accepted {
                                 // The peer accepted the voice call.
-                                self.handler.on_voice_call_started();
                                 self.stop_voice_call_sender = self.start_voice_call();
                             } else {
                                 // The peer refused the voice call.
-                                self.handler.on_voice_call_closed("");
                             }
                         }
                     }

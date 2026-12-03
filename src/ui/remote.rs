@@ -378,22 +378,6 @@ impl InvokeUiSession for SciterHandler {
 
     fn portable_service_running(&self, _running: bool) {}
 
-    fn on_voice_call_started(&self) {
-        self.call("onVoiceCallStart", &make_args!());
-    }
-
-    fn on_voice_call_closed(&self, reason: &str) {
-        self.call("onVoiceCallClosed", &make_args!(reason));
-    }
-
-    fn on_voice_call_waiting(&self) {
-        self.call("onVoiceCallWaiting", &make_args!());
-    }
-
-    fn on_voice_call_incoming(&self) {
-        self.call("onVoiceCallIncoming", &make_args!());
-    }
-
     /// RGBA is directly rendered by [on_rgba]. No need to store the rgba for the sciter ui.
     fn get_rgba(&self, _display: usize) -> *const u8 {
         std::ptr::null()
@@ -580,8 +564,6 @@ impl sciter::EventHandler for SciterSession {
         fn alternative_codecs();
         fn update_supported_decodings();
         fn restart_remote_device();
-        fn request_voice_call();
-        fn close_voice_call();
         fn version_cmp(String, String);
         fn set_selected_windows_session_id(String);
         fn is_recording();

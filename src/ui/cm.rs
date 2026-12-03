@@ -53,23 +53,8 @@ impl InvokeUiCM for SciterHandler {
         self.call("newMessage", &make_args!(id, text));
     }
 
-    fn change_theme(&self, dark: String) {
-        self.call("changeTheme", &make_args!(dark));
-    }
-
-    fn change_language(&self) {
-        self.call("changeLanguage", &make_args!());
-    }
-
     fn show_elevation(&self, show: bool) {
         self.call("showElevation", &make_args!(show));
-    }
-
-    fn update_voice_call_state(&self, client: &crate::ui_cm_interface::Client) {
-        self.call(
-            "updateVoiceCallState",
-            &make_args!(client.id, client.in_voice_call, client.incoming_voice_call),
-        );
     }
 
     fn file_transfer_log(&self, _action: &str, _log: &str) {}
